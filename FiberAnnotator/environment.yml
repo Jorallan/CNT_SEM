@@ -1,0 +1,11 @@
+name: FiberAnnotator
+channels:
+- defaults
+dependencies:
+- python
+- tk
+- pillow
+- numpy
+- matplotlib
+- scipy
+- pandas

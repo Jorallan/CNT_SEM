@@ -1,0 +1,84 @@
+# ============================================================
+# Python
+# ============================================================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ============================================================
+# Local agent/editor state
+# ============================================================
+.codex
+.vs/
+.idea/
+*.iws
+*.iml
+*.ipr
+.idea_modules/
+cmake-build-*/
+out/
+.ipynb_checkpoints/
+*.swp
+
+# ============================================================
+# Datasets (raw, intermediate, processed - large binary data)
+# ============================================================
+Datasets/
+
+# ============================================================
+# CycleGAN generated data, images, and models
+# ============================================================
+CycleGAN/data/
+CycleGAN/images/
+CycleGAN/Models/
+CycleGAN/**/data/
+CycleGAN/**/images/
+CycleGAN/**/Models/
+CycleGAN/**/*.keras
+
+# ============================================================
+# UNet model checkpoints and generated output images
+# ============================================================
+UNet/local/models_*/
+UNet/local/images_*/
+UNet/**/models*/
+UNet/**/images*/
+UNet/**/runs/
+UNet/**/checkpoints*/
+UNet/**/outputs*/
+UNet/library/runs/
+UNet/adaptive/*/nnUNet_preprocessed/
+UNet/adaptive/*/nnUNet_raw/
+UNet/adaptive/*/nnUNet_results/
+UNet/adaptive/[0-9][0-9][0-9][0-9]-*/
+UNet/comparisons/
+
+# ============================================================
+# WGAN
+# ============================================================
+WGAN/
+
+# ============================================================
+# Vendor / environment
+# ============================================================
+UNet/library/.vendor/
+venv/
+.venv/
+
+# ============================================================
+# Logs and model artifacts
+# ============================================================
+logs/
+*.h5
+*.weights.h5
+*.keras
+*.pt
+*.pth
+*.onnx
+.DS_Store

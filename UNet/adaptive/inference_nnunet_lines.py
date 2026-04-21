@@ -1,0 +1,645 @@
+# -*- coding: utf-8 -*-
+r"""
+inference_nnunet_lines.py
+
+Single-script nnU-Net v2 inference runner for CNT_SEM *LINES* task.
+
+- Sets nnU-Net env vars internally (no shell $env needed).
+- Stages input SEM images into a temporary nnU-Net input folder:
+    case00000_0000.png, case00001_0000.png, ...
+- Runs: nnUNetv2_predict (works in Windows venv and Linux/conda on HPC)
+- Post-processes into:
+    preds_raw/              (label maps exactly as written by nnU-Net)
+    preds_vis_mask_255/     (0/255 masks for viewing)
+    overlay/                (SEM + red mask overlay)
+    preds_by_original_name/ (optional copies renamed to original stems)
+- Writes metadata:
+    README.md, run_config.json, mapping.csv
+
+Supports model types:
+- MODEL_TYPE="standard" (default plans; no -p)
+- MODEL_TYPE="resenc"   (adds -p nnUNetResEncUNet{M|L|XL}Plans)
+
+Key rule:
+- ResEnc is NOT a trainer. Trainer is typically nnUNetTrainer.
+"""
+
+from __future__ import annotations
+
+import csv
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from PIL import Image
+
+
+# =============================================================================
+# ROOT (CNT_SEM) resolution
+# =============================================================================
+THIS_DIR = Path(__file__).resolve().parent
+ADAPTIVE_DIR = THIS_DIR
+ROOT_DIR = (ADAPTIVE_DIR / ".." / "..").resolve()  # CNT_SEM root
+# If needed:
+# ROOT_DIR = Path(r"C:\Repos\CNT_SEM").resolve()
+
+
+# =============================================================================
+# KNOBS (edit these)
+# =============================================================================
+
+# --- nnU-Net identity (must match training) ---
+DATASET_ID = 201
+NNUNET_CONFIG = "2d"       # "2d" for SEM tiles
+NNUNET_FOLDS = "all"       # "all" OR "0".."4" (must match what you trained)
+CHECKPOINT_NAME = "checkpoint_best.pth"  # "checkpoint_best.pth" or "checkpoint_final.pth"
+NNUNET_DEVICE = "cuda"  # "cuda" on GPU nodes, "cpu" for login/head-node testing
+
+# --- Model type switch ---
+# "standard" -> uses default plans (no -p)
+# "resenc"   -> adds -p nnUNetResEncUNet{M|L|XL}Plans
+MODEL_TYPE = "resenc"  # "standard" | "resenc"
+RESENC_PRESET = "L"    # "M" | "L" | "XL" (only used if MODEL_TYPE="resenc")
+
+# Trainer used during training (usually default nnUNetTrainer). Keep None unless you truly used a custom trainer.
+NNUNET_TRAINER: Optional[str] = None  # None -> default (nnUNetTrainer)
+
+# --- Where nnU-Net training runs live ---
+# If REL_NNUNET_RUN_DIR is None, the script picks the most recent
+# timestamped run folder under UNet/adaptive that contains nnUNet_* folders.
+REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive")
+REL_NNUNET_RUN_DIR: Optional[str] = None
+
+# --- Input SEM images you want to predict on (folder with images) ---
+REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "corrected_2")
+#REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem")
+
+# --- Output root for this inference run (will create a timestamped subfolder) ---
+REL_OUTPUT_ROOT = os.path.join("Datasets", "processed", "unet", "adaptive", "nnunet_lines")
+
+# --- Conversion ---
+FORCE_PNG_8BIT = True  # recommended True
+
+# --- Visualization outputs ---
+WRITE_VIS_MASK_255 = True
+MAKE_OVERLAYS = True
+OVERLAY_ALPHA = 0.50
+OVERLAY_COLOR = (255, 0, 0)  # red
+
+# --- Convenience: copy/rename preds to original stems (optional) ---
+COPY_PREDS_BY_ORIGINAL_NAME = True  # produces preds_by_original_name/<origstem>.png
+
+
+# =============================================================================
+# Helpers
+# =============================================================================
+
+IMG_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+
+
+def abs_from_root(rel_or_abs: str) -> Path:
+    p = Path(rel_or_abs)
+    return p if p.is_absolute() else (ROOT_DIR / p).resolve()
+
+
+def ensure_dir(p: Path) -> None:
+    p.mkdir(parents=True, exist_ok=True)
+
+
+def list_images(d: Path) -> List[Path]:
+    if not d.is_dir():
+        return []
+    return sorted([p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMG_EXTS])
+
+
+def resolve_training_run_dir() -> Path:
+    if REL_NNUNET_RUN_DIR:
+        requested = Path(REL_NNUNET_RUN_DIR)
+        if requested.is_absolute():
+            run_dir = requested
+        else:
+            root_candidate = (ROOT_DIR / requested).resolve()
+            adaptive_candidate = (abs_from_root(REL_NNUNET_BASE_DIR) / requested).resolve()
+            run_dir = root_candidate if root_candidate.exists() else adaptive_candidate
+    else:
+        base_dir = abs_from_root(REL_NNUNET_BASE_DIR)
+        if not base_dir.is_dir():
+            raise RuntimeError(f"nnU-Net base dir not found: {base_dir}")
+        candidates = sorted(
+            p
+            for p in base_dir.iterdir()
+            if p.is_dir()
+            and (p / "nnUNet_raw").is_dir()
+            and (p / "nnUNet_preprocessed").is_dir()
+            and (p / "nnUNet_results").is_dir()
+        )
+        if not candidates:
+            raise RuntimeError(
+                f"No training run folders with nnUNet_* contents found in: {base_dir}"
+            )
+        run_dir = candidates[-1]
+
+    if not run_dir.is_dir():
+        raise RuntimeError(f"nnU-Net training run dir not found: {run_dir}")
+    return run_dir
+
+
+def load_sem_as_uint8_grayscale(path: Path) -> np.ndarray:
+    img = Image.open(path)
+    if img.mode not in ("L", "I;16", "I", "F"):
+        img = img.convert("L")
+    arr = np.array(img)
+
+    if arr.dtype == np.uint8:
+        return arr
+
+    arr = arr.astype(np.float32)
+    mn, mx = float(arr.min()), float(arr.max())
+    if mx <= mn:
+        return np.zeros(arr.shape, dtype=np.uint8)
+    arr = (arr - mn) / (mx - mn)
+    return (arr * 255.0).clip(0, 255).astype(np.uint8)
+
+
+def load_label_map_uint8(path: Path) -> np.ndarray:
+    img = Image.open(path).convert("L")
+    arr = np.array(img)
+    return arr.astype(np.uint8) if arr.dtype != np.uint8 else arr
+
+
+def save_png_uint8(arr_u8: np.ndarray, out_path: Path) -> None:
+    Image.fromarray(arr_u8).save(out_path)
+
+
+def make_overlay_rgb(orig_rgb: np.ndarray, mask01: np.ndarray, color: Tuple[int, int, int], alpha: float) -> np.ndarray:
+    out = orig_rgb.astype(np.float32).copy()
+    c = np.array(color, dtype=np.float32).reshape(1, 1, 3)
+    m = mask01.astype(bool)
+    out[m] = (1.0 - alpha) * out[m] + alpha * c
+    return out.clip(0, 255).astype(np.uint8)
+
+
+def resolve_nnunet_cmd(cmd: str) -> Tuple[List[str], str]:
+    """
+    Robust nnUNetv2_* resolution:
+    - If cmd is on PATH (Linux/conda or Windows venv with Scripts on PATH), use it.
+    - Else, try alongside sys.executable (Windows venv Scripts).
+    Returns (argv_prefix, resolved_display_path).
+    """
+    p = shutil.which(cmd)
+    if p:
+        return [cmd], p
+
+    scripts_dir = Path(sys.executable).resolve().parent  # Windows venv\Scripts
+    cand_plain = scripts_dir / cmd
+    cand_exe = scripts_dir / f"{cmd}.exe"
+    cand_py = scripts_dir / f"{cmd}.py"
+    if cand_plain.exists():
+        return [str(cand_plain)], str(cand_plain)
+    if cand_exe.exists():
+        return [str(cand_exe)], str(cand_exe)
+    if cand_py.exists():
+        return [sys.executable, str(cand_py)], str(cand_py)
+
+    raise RuntimeError(f"Could not find {cmd}. Ensure nnU-Net is installed and on PATH in this env.")
+
+
+def run_cmd(cmd: str, args: List[str], env: Dict[str, str]) -> Dict[str, object]:
+    argv_prefix, resolved = resolve_nnunet_cmd(cmd)
+    argv = argv_prefix + args
+
+    print("\n[cmd] " + " ".join(argv))
+    t0 = time.time()
+    r = subprocess.run(argv, env=env, capture_output=True, text=True)
+    dt = time.time() - t0
+
+    if r.stdout:
+        print("\n[nnunet stdout]\n" + r.stdout)
+    if r.stderr:
+        print("\n[nnunet stderr]\n" + r.stderr)
+
+    if r.returncode != 0:
+        raise RuntimeError(f"Command failed (exit {r.returncode}): {' '.join(argv)}")
+
+    return {
+        "cmd": cmd,
+        "resolved_executable": resolved,
+        "argv": argv,
+        "returncode": r.returncode,
+        "runtime_seconds": dt,
+    }
+
+
+def safe_version(mod) -> str:
+    return getattr(mod, "__version__", "unknown")
+
+
+def resenc_plans_identifier(preset: str) -> str:
+    p = preset.strip().upper()
+    if p not in {"M", "L", "XL"}:
+        raise ValueError(f"RESENC_PRESET must be one of M/L/XL, got '{preset}'")
+    return f"nnUNetResEncUNet{p}Plans"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run adaptive nnU-Net line inference.")
+    parser.add_argument(
+        "--run-dir",
+        default=REL_NNUNET_RUN_DIR,
+        help=(
+            "Training run path or repo-relative run folder. If omitted, uses the "
+            "newest UNet/adaptive run containing nnUNet_* folders."
+        ),
+    )
+    parser.add_argument(
+        "--input-dir",
+        default=REL_INPUT_SEM_DIR,
+        help="SEM image input directory, absolute or relative to CNT_SEM.",
+    )
+    parser.add_argument(
+        "--output-root",
+        default=REL_OUTPUT_ROOT,
+        help="Output root. A timestamped nnunet_infer_* folder is created inside it.",
+    )
+    parser.add_argument(
+        "--device",
+        choices=("cuda", "cpu", "mps"),
+        default=NNUNET_DEVICE,
+        help="Device passed to nnUNetv2_predict.",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        default=CHECKPOINT_NAME,
+        help="nnU-Net checkpoint name, usually checkpoint_best.pth.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate paths and write staged inputs/metadata without running nnUNetv2_predict.",
+    )
+    return parser.parse_args()
+
+
+def build_trainer_plans(model_type: str) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Returns (trainer, plans_identifier) for inference.
+    - trainer: None means nnU-Net default (nnUNetTrainer)
+    - plans_identifier: None means default (nnUNetPlans)
+    """
+    mt = model_type.strip().lower()
+    if mt in {"standard", "none", "default"}:
+        return NNUNET_TRAINER, None
+    if mt == "resenc":
+        return NNUNET_TRAINER, resenc_plans_identifier(RESENC_PRESET)
+    raise ValueError(f"MODEL_TYPE must be 'standard' or 'resenc', got '{model_type}'")
+
+
+def write_readme_and_config(out_run: Path, info: Dict[str, object]) -> None:
+    """
+    Writes:
+      - run_config.json (machine-readable)
+      - README.md       (human-readable summary of the inference run)
+    """
+
+    # -------------------------------------------------------------------------
+    # JSON (machine-readable)
+    # -------------------------------------------------------------------------
+    with open(out_run / "run_config.json", "w", encoding="utf-8") as f:
+        json.dump(info, f, indent=2)
+
+    # -------------------------------------------------------------------------
+    # README (human-readable)
+    # -------------------------------------------------------------------------
+    lines: List[str] = [
+        "# nnU-Net inference run",
+        "",
+        "## Timestamps",
+        f"- start_local: {info.get('start_time_local')}",
+        f"- end_local: {info.get('end_time_local')}",
+        "",
+        "## nnU-Net invocation",
+        f"- dataset_id: {info.get('dataset_id')}",
+        f"- config: {info.get('config')}",
+        f"- folds: {info.get('folds')}",
+        f"- model_type: {info.get('model_type')}",
+        f"- resenc_preset: {info.get('resenc_preset')}",
+        f"- trainer (-tr): {info.get('trainer') or 'default'}",
+        f"- plans (-p): {info.get('plans') or 'default'}",
+        f"- checkpoint: {info.get('checkpoint')}",
+        f"- device: {info.get('device')}",
+        f"- nnUNetv2_predict_resolved: {info.get('nnunet_predict_resolved')}",
+        "",
+        "## Paths (absolute)",
+    ]
+
+    paths = info.get("paths", {})
+    if isinstance(paths, dict):
+        for k in sorted(paths.keys()):
+            lines.append(f"- {k}: {paths[k]}")
+
+    lines += [
+        "",
+        "## Input",
+        f"- n_images: {info.get('n_images')}",
+        f"- force_png_8bit: {info.get('force_png_8bit')}",
+        "",
+        "## Outputs",
+    ]
+
+    outs = info.get("outputs", {})
+    if isinstance(outs, dict):
+        for k in sorted(outs.keys()):
+            lines.append(f"- {k}: {outs[k]}")
+
+    lines += [
+        "",
+        "## Visualization settings",
+    ]
+
+    vis = info.get("viz", {})
+    if isinstance(vis, dict):
+        for k in sorted(vis.keys()):
+            lines.append(f"- {k}: {vis[k]}")
+
+    lines += [
+        "",
+        "## Environment",
+    ]
+
+    env = info.get("environment", {})
+    if isinstance(env, dict):
+        for k in sorted(env.keys()):
+            lines.append(f"- {k}: {env[k]}")
+
+    lines += [
+        "",
+        "## Notes",
+        "- mapping.csv links staged nnU-Net case IDs to original filenames.",
+        "- preds_raw contains the label maps exactly as written by nnU-Net.",
+        "- For visualization masks we threshold label > 0 to create a binary mask.",
+        "",
+    ]
+
+    (out_run / "README.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_mapping_csv(out_run: Path, mapping_rows: List[Dict[str, str]]) -> None:
+    out_csv = out_run / "mapping.csv"
+    fieldnames = ["case", "orig_path", "staged_path", "pred_path"]
+    with open(out_csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames)
+        w.writeheader()
+        for row in mapping_rows:
+            w.writerow({k: row.get(k, "") for k in fieldnames})
+
+
+# =============================================================================
+# Main
+# =============================================================================
+
+def main() -> None:
+    cli = parse_args()
+    start_stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
+
+    # training run folder containing nnUNet_* subfolders
+    global REL_NNUNET_RUN_DIR
+    REL_NNUNET_RUN_DIR = cli.run_dir
+    train_run_dir = resolve_training_run_dir()
+    nnunet_raw = train_run_dir / "nnUNet_raw"
+    nnunet_pre = train_run_dir / "nnUNet_preprocessed"
+    nnunet_res = train_run_dir / "nnUNet_results"
+
+    # input/output
+    input_dir = abs_from_root(cli.input_dir)
+    out_root = abs_from_root(cli.output_root)
+
+    if not input_dir.is_dir():
+        raise RuntimeError(f"Input SEM dir not found: {input_dir}")
+
+    imgs = list_images(input_dir)
+    if not imgs:
+        raise RuntimeError(f"No images found in: {input_dir}")
+
+    # output run folder
+    out_run = out_root / f"nnunet_infer_{start_stamp}"
+    ensure_dir(out_run)
+
+    # stage nnU-Net input folder (must be *_0000.png)
+    stage_in = out_run / "nnunet_input"
+    if stage_in.exists():
+        shutil.rmtree(stage_in, ignore_errors=True)
+    ensure_dir(stage_in)
+
+    print(f"[stage] Staging {len(imgs)} images -> {stage_in}")
+
+    mapping: List[Dict[str, str]] = []
+    for i, p in enumerate(imgs):
+        case = f"case{i:05d}"
+        staged_path = stage_in / f"{case}_0000.png"
+
+        if FORCE_PNG_8BIT:
+            save_png_uint8(load_sem_as_uint8_grayscale(p), staged_path)
+        else:
+            Image.open(p).convert("L").save(staged_path)
+
+        mapping.append({
+            "case": case,
+            "orig_path": str(p),
+            "staged_path": str(staged_path),
+            "pred_path": str((out_run / "preds_raw" / f"{case}.png").resolve()),
+        })
+
+    # prediction folder
+    preds_raw = out_run / "preds_raw"
+    if preds_raw.exists():
+        shutil.rmtree(preds_raw, ignore_errors=True)
+    ensure_dir(preds_raw)
+
+    # nnU-Net env vars (critical on HPC/conda and local)
+    env = dict(os.environ)
+    env["nnUNet_raw"] = str(nnunet_raw)
+    env["nnUNet_preprocessed"] = str(nnunet_pre)
+    env["nnUNet_results"] = str(nnunet_res)
+
+    # trainer/plans robust switch
+    trainer, plans = build_trainer_plans(MODEL_TYPE)
+
+    # nnU-Net predict args
+    args = [
+        "-d", str(int(DATASET_ID)),
+        "-c", NNUNET_CONFIG,
+        "-f", NNUNET_FOLDS,
+        "-i", str(stage_in),
+        "-o", str(preds_raw),
+        "-chk", cli.checkpoint,
+        "-device", cli.device,
+    ]
+    if trainer:
+        args += ["-tr", trainer]
+    if plans:
+        args += ["-p", plans]
+
+    print(f"[paths] CNT_SEM root        : {ROOT_DIR}")
+    print(f"[paths] nnU-Net train run  : {train_run_dir}")
+    print(f"[paths] input SEM dir      : {input_dir}")
+    print(f"[paths] output run dir     : {out_run}")
+    print(f"[nnunet] dataset/config    : {DATASET_ID}/{NNUNET_CONFIG}, folds={NNUNET_FOLDS}")
+    print(f"[nnunet] model_type        : {MODEL_TYPE} (trainer={trainer or 'default'}, plans={plans or 'default'})")
+    print(f"[nnunet] checkpoint        : {cli.checkpoint}")
+    print(f"[nnunet] device            : {cli.device}")
+
+    nnunet_prefix, nnunet_resolved = resolve_nnunet_cmd("nnUNetv2_predict")
+    run_info: Dict[str, object] = {
+        "start_time_local": start_stamp,
+        "dataset_id": int(DATASET_ID),
+        "config": NNUNET_CONFIG,
+        "folds": NNUNET_FOLDS,
+        "trainer": trainer,
+        "plans": plans,
+        "model_type": MODEL_TYPE,
+        "resenc_preset": RESENC_PRESET if MODEL_TYPE.strip().lower() == "resenc" else "n/a",
+        "checkpoint": cli.checkpoint,
+        "device": cli.device,
+        "nnunet_predict_resolved": nnunet_resolved,
+        "paths": {
+            "root_dir": str(ROOT_DIR),
+            "train_run_dir": str(train_run_dir),
+            "nnUNet_raw": str(nnunet_raw),
+            "nnUNet_preprocessed": str(nnunet_pre),
+            "nnUNet_results": str(nnunet_res),
+            "input_dir": str(input_dir),
+            "output_run_dir": str(out_run),
+            "staged_input_dir": str(stage_in),
+        },
+        "n_images": len(imgs),
+        "force_png_8bit": bool(FORCE_PNG_8BIT),
+        "viz": {
+            "write_vis_mask_255": bool(WRITE_VIS_MASK_255),
+            "make_overlays": bool(MAKE_OVERLAYS),
+            "overlay_alpha": float(OVERLAY_ALPHA),
+            "overlay_color_rgb": list(OVERLAY_COLOR),
+            "copy_preds_by_original_name": bool(COPY_PREDS_BY_ORIGINAL_NAME),
+        },
+        "environment": {
+            "python_executable": sys.executable,
+            "python_version": sys.version.replace("\n", " "),
+            "platform": platform.platform(),
+            "numpy_version": safe_version(np),
+            "pillow_version": safe_version(Image),
+            "conda_prefix": os.environ.get("CONDA_PREFIX"),
+            "virtual_env": os.environ.get("VIRTUAL_ENV"),
+            "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+            "hostname": platform.node(),
+        },
+        "nnunet_call": {"argv_prefix": nnunet_prefix, "args": args},
+    }
+
+    # Execute prediction unless this is only a path/metadata smoke check.
+    if cli.dry_run:
+        call_meta = {"dry_run": True, "runtime_seconds": 0.0}
+        run_info["nnunet_call_result"] = call_meta
+    else:
+        call_meta = run_cmd("nnUNetv2_predict", args, env)
+        run_info["nnunet_call_result"] = call_meta
+
+    # Persist mapping
+    write_mapping_csv(out_run, mapping)
+    if cli.dry_run:
+        run_info["outputs"] = {
+            "preds_raw": str(preds_raw),
+            "preds_vis_mask_255": None,
+            "overlay": None,
+            "preds_by_original_name": None,
+            "written_masks": 0,
+            "written_overlays": 0,
+            "copied_preds": 0,
+            "missing_preds": 0,
+            "dry_run": True,
+        }
+        run_info["end_time_local"] = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
+        write_readme_and_config(out_run, run_info)
+        print(f"[dry-run] staged input dir        : {stage_in}")
+        print(f"[dry-run] README.md               : {out_run / 'README.md'}")
+        print(f"[dry-run] run_config.json         : {out_run / 'run_config.json'}")
+        print(f"[dry-run] mapping.csv             : {out_run / 'mapping.csv'}")
+        print("[done]")
+        return
+
+    # Post-process
+    vis_mask_dir = out_run / "preds_vis_mask_255"
+    overlay_dir = out_run / "overlay"
+    preds_by_orig_dir = out_run / "preds_by_original_name"
+    if WRITE_VIS_MASK_255:
+        ensure_dir(vis_mask_dir)
+    if MAKE_OVERLAYS:
+        ensure_dir(overlay_dir)
+    if COPY_PREDS_BY_ORIGINAL_NAME:
+        ensure_dir(preds_by_orig_dir)
+
+    wrote_masks = wrote_overlays = copied_preds = missing_preds = 0
+
+    for row in mapping:
+        case = row["case"]
+        orig_path = Path(row["orig_path"])
+        staged_path = Path(row["staged_path"])
+        pred_path = preds_raw / f"{case}.png"
+        if not pred_path.is_file():
+            print(f"[post] Missing pred for {case}, skipping")
+            missing_preds += 1
+            continue
+
+        lab = load_label_map_uint8(pred_path)
+        mask01 = (lab > 0).astype(np.uint8)
+
+        if WRITE_VIS_MASK_255:
+            save_png_uint8((mask01 * 255).astype(np.uint8), vis_mask_dir / f"{orig_path.stem}_mask255.png")
+            wrote_masks += 1
+
+        if MAKE_OVERLAYS:
+            sem_u8 = load_sem_as_uint8_grayscale(staged_path)
+            sem_rgb = np.stack([sem_u8, sem_u8, sem_u8], axis=-1)
+            out_rgb = make_overlay_rgb(sem_rgb, mask01, OVERLAY_COLOR, OVERLAY_ALPHA)
+            Image.fromarray(out_rgb).save(overlay_dir / f"{orig_path.stem}_overlay.png")
+            wrote_overlays += 1
+
+        if COPY_PREDS_BY_ORIGINAL_NAME:
+            shutil.copy2(str(pred_path), str(preds_by_orig_dir / f"{orig_path.stem}.png"))
+            copied_preds += 1
+
+    run_info["outputs"] = {
+        "preds_raw": str(preds_raw),
+        "preds_vis_mask_255": str(vis_mask_dir) if WRITE_VIS_MASK_255 else None,
+        "overlay": str(overlay_dir) if MAKE_OVERLAYS else None,
+        "preds_by_original_name": str(preds_by_orig_dir) if COPY_PREDS_BY_ORIGINAL_NAME else None,
+        "written_masks": wrote_masks,
+        "written_overlays": wrote_overlays,
+        "copied_preds": copied_preds,
+        "missing_preds": missing_preds,
+    }
+    run_info["end_time_local"] = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
+
+    write_readme_and_config(out_run, run_info)
+
+    print(f"[post] preds_raw               : {preds_raw}")
+    if WRITE_VIS_MASK_255:
+        print(f"[post] preds_vis_mask_255     : {vis_mask_dir}  (wrote {wrote_masks})")
+    if MAKE_OVERLAYS:
+        print(f"[post] overlay                : {overlay_dir}    (wrote {wrote_overlays})")
+    if COPY_PREDS_BY_ORIGINAL_NAME:
+        print(f"[post] preds_by_original_name : {preds_by_orig_dir} (copied {copied_preds})")
+    print(f"[meta] README.md               : {out_run / 'README.md'}")
+    print(f"[meta] run_config.json         : {out_run / 'run_config.json'}")
+    print(f"[meta] mapping.csv             : {out_run / 'mapping.csv'}")
+    print("[done]")
+
+
+if __name__ == "__main__":
+    main()

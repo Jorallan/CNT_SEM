@@ -1,0 +1,144 @@
+﻿# =========================
+# CycleGAN-only config
+# Location: C:\Repos\CNT_SEM\CycleGAN\h5\config.yaml
+# =========================
+
+# -----------------------------------------------------------------------------
+# RULES / COMPATIBILITY (read first)
+# -----------------------------------------------------------------------------
+# 1) Choose ONE discriminator stabilizer:
+#    - Option A: use_spectral_norm=true  (recommended with gan_loss=hinge)
+#    - Option B: use_r1=true             (recommended if SN causes issues)
+#    - Option C: legacy (gaussian_noise_value>0 and/or label_smoothing_factor>0) [LSGAN only]
+#
+# 2) If gan_loss="hinge":
+#    - label_smoothing_factor is ignored by the adversarial loss in this code.
+#    - gaussian_noise_value is STILL ACTIVE (it is a layer in the discriminator), so set it to 0 unless you want it.
+#
+# 3) If use_spectral_norm=true:
+#    - set use_r1=false
+#    - set gaussian_noise_value=0.0
+#    - set label_smoothing_factor=0.0
+#
+# 4) If use_r1=true:
+#    - set use_spectral_norm=false
+#    - set gaussian_noise_value=0.0
+#    - set label_smoothing_factor=0.0
+#
+# 5) Multi-scale discriminator can increase background texturing.
+#    - Start use_multiscale_disc=false
+#    - If enabled: multiscale_weight ~ 0.05–0.2 (0.5 is aggressive).
+# -----------------------------------------------------------------------------
+paths:
+  # 1) Point these to your RAW files
+  raw_sem: "Datasets/raw/sem/corrected_2"
+  raw_masks_bw: "Datasets/raw/masks/unet_orientation_7/merge_full"
+
+  # 2) The script will auto-build tiles into these folders
+  trainA: "CycleGAN/data/trainA"
+  testA:  "CycleGAN/data/testA"
+  trainB: "CycleGAN/data/trainB"
+  testB:  "CycleGAN/data/testB"
+
+backend:
+  keras_backend: "torch"                 # "torch" or "tensorflow". Must match runtime env.
+
+gpu:
+  use_gpus_no: [0]                       # GPU indices for multi-GPU setups.
+  allow_memory_growth: true              # TF only.
+
+tiling:
+  tile_size: [512, 512]                  # [H,W]. Must match training and inference.
+  sanitize_tile_size: false              # If true, resize datasets to tile_size (nearest).
+
+modes:
+  train_mode: "fresh"                    # "fresh" or "resume".
+  resume_run_dir: ""                     # If empty: pick latest Models/<run>/.
+  resume_ckpt: ""                        # If empty: latest.weights.h5 then model.weights.h5.
+
+run:
+  use_limiter: true                      # Cap steps_per_epoch using num_simulated_masks.
+  num_simulated_masks: 100               # Effective steps ~ ceil(num_simulated_masks / batch_size).
+
+cyclegan:
+  # ---------------------------------------------------------------------------
+  # TRAINING CORE
+  # ---------------------------------------------------------------------------
+  batch_size: 4
+  epochs: 125
+  learning_rate: 5.0e-5                  # Fallback if lr_gen/lr_disc not set.
+  lr_gen: 5.0e-5                         # Generator LR.
+  lr_disc: 2.5e-5                        # Discriminator LR (slightly lower to avoid D dominance).
+  beta1: 0.5
+  beta2: 0.999
+
+  preview_interval_epochs: 1
+  use_data_loader: true
+
+  d_steps: 1
+  g_steps: 1
+
+  cyclegan_early_stop: 0
+  cyclegan_topk_k: 5
+
+  # ---------------------------------------------------------------------------
+  # ARCHITECTURE (must match when loading weights)
+  # ---------------------------------------------------------------------------
+  # NOTE: filters=128 makes D very strong (since D starts at 2*filters in your code).
+  # If you see BG hallucination, consider 64 as the next test.
+  filters: 64
+  num_downsampling_blocks_gen: 3
+  num_residual_blocks_gen: 9
+  num_upsampling_blocks_gen: 3
+  num_downsampling_blocks_disc: 3
+
+  # Multi-scale discriminator
+  use_multiscale_disc: false
+  multiscale_downsample: 2
+  multiscale_weight: 0.02
+  num_downsampling_blocks_disc_ms: null
+
+  # ---------------------------------------------------------------------------
+  # LOSSES
+  # ---------------------------------------------------------------------------
+  lambda_cycle_a: 13
+  lambda_cycle_b: 13
+  lambda_identity_a: 0.1
+  lambda_identity_b: 0.1
+
+  gan_loss: "hinge"                      # "hinge" or "lsgan"
+
+  # ---------------------------------------------------------------------------
+  # DISCRIMINATOR STABILIZATION (R1 path)
+  # ---------------------------------------------------------------------------
+  use_spectral_norm: true
+  use_r1: false
+
+  r1_gamma: 1.0                          # Start mild. If D still dominates, try 5.0.
+  r1_interval: 8                         # Apply every N steps (cheaper than every step).
+
+  # Legacy regularization
+  label_smoothing_factor: 0.0            # Ignored by hinge loss in your code.
+  gaussian_noise_value: 0.0              # Keep OFF for now (add later only if needed).
+
+  # ---------------------------------------------------------------------------
+  # STRUCTURE / CONDITIONING HELPERS (mask -> SEM)
+  # ---------------------------------------------------------------------------
+  use_structural_loss: true
+  structural_loss_type: "sobel"
+  lambda_struct_b2a: 1                 # to suppress hallucinated edges
+  structural_blur_sigma: 0.0
+
+  # ---------------------------------------------------------------------------
+  # SCHEDULE / MISC
+  # ---------------------------------------------------------------------------
+  use_binary_crossentropy: false
+  use_linear_decay: true
+
+  use_skip_connection: false             # If geometry drifts, try true.
+  use_resize_convolution: true
+
+  invert_images: false
+  image_pool_size: 200
+
+  cyclegan_subdir: "CycleGAN"

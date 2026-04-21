@@ -1,0 +1,82 @@
+{
+  "meta": {
+    "summary": "Single editable config for the package-based UNet/library branch.",
+    "edit_first": [
+      "paths.image_dir",
+      "paths.mask_dir",
+      "paths.run_root",
+      "model.architecture",
+      "model.encoder_name",
+      "training.epochs",
+      "training.preview_every",
+      "inference.input_dir",
+      "inference.output_dir"
+    ],
+    "supported_architectures": [
+      "unet",
+      "unetplusplus"
+    ],
+    "notes": [
+      "All relative paths are resolved from paths.root_dir.",
+      "Set paths.root_dir to '.' to resolve everything from the current working directory.",
+      "Recommended usage is to run from CNT_SEM with paths.root_dir='.'.",
+      "Training saves run folders under paths.run_root.",
+      "Inference architecture/tile defaults come from the trained checkpoint.",
+      "Inference input/output folder defaults come from this config unless overridden on the CLI."
+    ]
+  },
+  "paths": {
+    "root_dir": ".",
+    "image_dir": "Datasets/processed/cyclegan/Synthetic SEM/2026-03-03_23-47-38_2086",
+    "mask_dir": "Datasets/raw/masks/unet_orientation_7/merge_lines",
+    "run_root": "UNet/library/runs"
+  },
+  "model": {
+    "architecture": "unetplusplus",
+    "encoder_name": "resnet50",
+    "encoder_weights": null,
+    "in_channels": 1,
+    "classes": 1
+  },
+  "data": {
+    "train_val_split": 0.8,
+    "seed": 1234,
+    "contrast_percentiles": [
+      0.5,
+      99.5
+    ],
+    "crop_size": [
+      512,
+      512
+    ]
+  },
+  "augmentation": {
+    "horizontal_flip_p": 0.5,
+    "vertical_flip_p": 0.5,
+    "rotate90_p": 0.5,
+    "affine_p": 0.4,
+    "brightness_contrast_p": 0.4,
+    "gaussian_noise_p": 0.2
+  },
+  "training": {
+    "batch_size": 4,
+    "epochs": 1000,
+    "num_workers": 4,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.0001,
+    "amp": true,
+    "bce_weight": 0.5,
+    "dice_weight": 0.5,
+    "preview_every": 100
+  },
+  "inference": {
+    "input_dir": "Datasets/raw/sem/corrected_2",
+    "output_dir": "Datasets/processed/unet/library/unetpp_lines",
+    "tile_size": [
+      512,
+      512
+    ],
+    "tile_overlap": 64,
+    "threshold": 0.5
+  }
+}
