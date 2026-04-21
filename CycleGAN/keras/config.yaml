@@ -1,77 +1,32 @@
 paths:
-  # Dataset roots (relative to repo root)
-  data_root: "Datasets"                # Top-level dataset folder.
-  annotator_root: "interm/annotator"   # Base for Annotate_* runs.
+  # Dataset roots are relative to CNT_SEM unless absolute.
+  data_root: "Datasets"
 
-  # Raw real SEM images and masks
-  raw_sem: "raw/sem/corrected"         # Corrected real SEM images.
-  raw_masks_bw: "raw/masks/unet_orientation_4/merge_full/"    # Full-resolution binary masks.
+  # Source domains for this CycleGAN run.
+  raw_sem: "raw/sem/corrected_2"
+  raw_masks_bw: "raw/masks/unet_orientation_7/merge_full"
 
-  # WGAN mask simulation inputs and outputs
-  wgan_input_root: "interm/annotator"              # Where Annotate_*/masks_cnt are searched.
-  wgan_generated_masks: "interm/masks/wgan_bw"     # Output folder for WGAN simulated masks.
-  wgan_previews: "WGAN/Output_Images"   # Optional override for preview images.
-  wgan_checkpoints: "WGAN/Models"       # Optional override for WGAN checkpoints.
-
-  # Shared tiling/cache dirs
-  sem_tiles: "interm/sem/tiles_raw"    # Cached SEM tiles for CycleGAN trainA.
-  mask_tiles_bw: "interm/masks/tiles_bw" # Cached mask tiles for trainB and UNet.
-
-  # CycleGAN generated outputs
-  cyclegan_processed: "processed/cyclegan"              # Root for CycleGAN results.
-  synth_sem_tiles: "processed/cyclegan/sem_cyclegan_tiles"  # Fake SEM tiles.
-  synth_sem_full: "processed/cyclegan/sem_cyclegan"         # Fake SEM full images.
-  cyclegan_mask_out: "processed/cyclegan/mask_cyclegan"     # A to B mask predictions.
-
-  # CycleGAN internal directories
-  cyclegan_data: "CycleGAN/data"
+  # CycleGAN training folders.
   trainA: "CycleGAN/data/trainA"
-  testA:  "CycleGAN/data/testA"
+  testA: "CycleGAN/data/testA"
   trainB: "CycleGAN/data/trainB"
-  testB:  "CycleGAN/data/testB"
-
-  # UNet-binary outputs
-  unet_binary_out: "processed/cyclegan/sem_unet_binary"
-
-
-pipeline:
-  use_wgan: false          # Enable WGAN training and mask simulation.
-  use_input_masks: true   # Use raw masks as trainB. If false, use only WGAN masks.
-  run_cyclegan: true      # Run all CycleGAN steps.
-  run_unet_binary: false   # Run UNet-binary steps.
+  testB: "CycleGAN/data/testB"
 
 
 modes:
-  cyclegan_train_mode: "fresh"   # fresh or resume.
-  cyclegan_resume_run_dir: ""    # Directory of previous run for resume.
-  cyclegan_resume_ckpt: ""       # Optional specific checkpoint.
-  
-  unet_binary_train_mode: "fresh"
-  unet_binary_resume_ckpt: ""
-
+  cyclegan_train_mode: "fresh"
+  cyclegan_resume_run_dir: ""
+  cyclegan_resume_ckpt: ""
 
 
 tiling:
-  tile_size: [512, 512]          # Tile size for SEM and masks.
-  run_inference_on_whole_image: false
-  dark_background: true          # True if SEM background is dark.
-  purge_sem_tiles: true 
-
-
-segmentation:
-  skip_real_sem_segmentation: false   # Skip A->B segmentation on real SEM if needed.
+  tile_size: [512, 512]
+  dark_background: true
 
 
 gpu:
-  use_gpus_no: [0]                     # GPUs to use.
-  use_gpu_for_whole_image_inference: true
+  use_gpus_no: [0]
   allow_memory_growth: true
-
-
-wgan:
-  batch_size: 64               # WGAN batch size.
-  epochs: 1000                  # WGAN training epochs.
-  max_particle_overlap: 0.05    # Max allowed overlap in generated masks.
 
 
 cyclegan:
@@ -82,13 +37,12 @@ cyclegan:
   preview_interval_epochs: 1
   use_data_loader: true
 
-  # Early stop
-  cyclegan_early_stop: 0             # 0 = disabled; >0 = patience in epochs on g_mean
-  cyclegan_topk_k: 5                 # keep best K checkpoints
-
+  # Early stop / checkpoint retention
+  cyclegan_early_stop: 0
+  cyclegan_topk_k: 5
 
   # Architecture
-  filters: 8 #128
+  filters: 8
   num_downsampling_blocks_gen: 3
   num_residual_blocks_gen: 9
   num_upsampling_blocks_gen: 3
@@ -110,34 +64,9 @@ cyclegan:
   invert_images: false
   image_pool_size: 100
 
-  # Pipeline level settings
-  num_simulated_masks: 400 #200
+  # Dataset/step limiter
+  num_simulated_masks: 400
   cyclegan_reset_input_images: true
   use_limiter: true
   max_full_b2a: null
   max_full_a2b: null
-
-
-unet_binary:
-  # Training
-  batch_size: 2
-  epochs: 500
-  max_train_samples: 400
-  filters: 128 #128
-  early_stop_patience: 50   # 0 = disabled; >0 = patience in epochs on val_loss
-  contrast_optimization_range: [0.5, 99.5]
-  use_dataloader: true
-
-
-  # Previews
-  preview_every_n_epochs: 5
-  num_preview_images: 3
-
-  # Inference
-  inference_use_gpu: false
-  inference_threshold: -1
-  inference_watershed_lines: false
-  inference_min_distance: 9
-  inference_min_overlap: 2
-  inference_manage_overlap_mode: 2
-  inference_max_images: 10

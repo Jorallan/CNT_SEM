@@ -14,11 +14,15 @@ os.environ["KERAS_BACKEND"] = "torch"
 
 import sys
 import math
+import random
 import shutil
 import yaml
 import argparse
 from pathlib import Path
 from types import SimpleNamespace
+
+import numpy as np
+from PIL import Image
 
 
 # -------------------------
@@ -27,12 +31,14 @@ from types import SimpleNamespace
 CNT_SEM_ROOT = Path.cwd().resolve()
 CYCLEGAN_ROOT = CNT_SEM_ROOT / "CycleGAN"
 V0_DIR = CYCLEGAN_ROOT / "keras"
+DEFAULT_CONFIG_PATH = V0_DIR / "config.yaml"
 
 # Ensure imports find CycleGAN.py (prefer keras/ first)
 for p in (str(V0_DIR), str(CYCLEGAN_ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import HelperFunctions
 import CycleGAN  # relies on sys.path insertion above
 
 
@@ -119,6 +125,157 @@ def _attach_config_to_model(model_obj, cfg_path: str) -> None:
             return
 
 
+
+# -------------------------
+# Dataset preparation
+# -------------------------
+IMG_EXT = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
+
+
+def _repo_path(path_value: str | os.PathLike | None, *, data_root: str | None = None) -> Path:
+    if path_value is None:
+        raise ValueError("Missing path value")
+    p = Path(path_value)
+    if p.is_absolute():
+        return p
+    s = str(p).replace("\\", "/")
+    if data_root and not s.startswith("Datasets/") and not s.startswith("CycleGAN/"):
+        return CNT_SEM_ROOT / data_root / p
+    return CNT_SEM_ROOT / p
+
+
+def _list_images(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    return [
+        p for p in sorted(directory.iterdir())
+        if p.is_file() and p.suffix.lower() in IMG_EXT
+    ]
+
+
+def _clear_directory(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for path in directory.iterdir():
+        if path.is_file():
+            path.unlink()
+
+
+def _ensure_test_set(train_dir: Path, test_dir: Path, count: int = 10) -> None:
+    files = _list_images(train_dir)
+    _clear_directory(test_dir)
+    for src in random.sample(files, min(count, len(files))):
+        shutil.copy2(src, test_dir / src.name)
+
+
+def _build_train_a(cfg: dict) -> None:
+    paths = cfg["paths"]
+    data_root = paths.get("data_root")
+    raw_sem_dir = _repo_path(paths["raw_sem"], data_root=data_root)
+    train_a_dir = _repo_path(paths["trainA"])
+    test_a_dir = _repo_path(paths["testA"])
+
+    tile_h, tile_w = cfg["tiling"].get("tile_size", [512, 512])
+    dark_background = bool(cfg["tiling"].get("dark_background", True))
+    max_tiles = int(cfg["cyclegan"].get("num_simulated_masks", 0) or 0)
+
+    sem_files = _list_images(raw_sem_dir)
+    if not sem_files:
+        raise RuntimeError(f"No SEM images found in {raw_sem_dir}")
+
+    _clear_directory(train_a_dir)
+    _clear_directory(test_a_dir)
+
+    sem_stack = HelperFunctions.load_and_preprocess_images(
+        str(raw_sem_dir),
+        normalization_range=None,
+        output_channels=1,
+    )
+
+    written = 0
+    for i, img in enumerate(sem_stack):
+        img_mean = float(np.mean(img))
+        base = sem_files[i].stem
+        tiles = HelperFunctions.tile_image(
+            img,
+            tile_size_w=tile_w,
+            tile_size_h=tile_h,
+            normalization_range=(0, 255),
+            min_overlap=0,
+        )
+
+        for j, tile in enumerate(tiles):
+            tile_mean = float(np.mean(tile))
+            keep = (
+                (dark_background and tile_mean >= 1.1 * img_mean)
+                or ((not dark_background) and tile_mean <= 0.9 * img_mean)
+            )
+            if not keep:
+                continue
+
+            Image.fromarray(tile[:, :, 0].astype(np.uint8)).save(train_a_dir / f"{base}-{j:04d}.png")
+            written += 1
+            if max_tiles and written >= max_tiles:
+                break
+        if max_tiles and written >= max_tiles:
+            break
+
+    if written == 0:
+        raise RuntimeError("No trainA SEM tiles were written.")
+
+    _ensure_test_set(train_a_dir, test_a_dir)
+    print(f"[dataset] trainA created from {raw_sem_dir} ({written} tiles)")
+
+
+def _build_train_b(cfg: dict) -> None:
+    paths = cfg["paths"]
+    data_root = paths.get("data_root")
+    raw_mask_dir = _repo_path(paths["raw_masks_bw"], data_root=data_root)
+    train_b_dir = _repo_path(paths["trainB"])
+    test_b_dir = _repo_path(paths["testB"])
+
+    tile_h, tile_w = cfg["tiling"].get("tile_size", [512, 512])
+    max_tiles = int(cfg["cyclegan"].get("num_simulated_masks", 0) or 0)
+
+    mask_files = _list_images(raw_mask_dir)
+    if not mask_files:
+        raise RuntimeError(f"No mask images found in {raw_mask_dir}")
+
+    _clear_directory(train_b_dir)
+    _clear_directory(test_b_dir)
+
+    written = 0
+    for path in mask_files:
+        mask = (np.array(Image.open(path).convert("L")) > 127).astype(np.uint8) * 255
+        h, w = mask.shape[:2]
+        if h < tile_h or w < tile_w:
+            padded = np.zeros((max(h, tile_h), max(w, tile_w)), dtype=np.uint8)
+            padded[:h, :w] = mask
+            mask = padded
+            h, w = mask.shape[:2]
+
+        for y in range(0, h - tile_h + 1, tile_h):
+            for x in range(0, w - tile_w + 1, tile_w):
+                tile = mask[y:y + tile_h, x:x + tile_w]
+                Image.fromarray(tile).save(train_b_dir / f"{path.stem}_y{y:04d}_x{x:04d}.png")
+                written += 1
+                if max_tiles and written >= max_tiles:
+                    break
+            if max_tiles and written >= max_tiles:
+                break
+        if max_tiles and written >= max_tiles:
+            break
+
+    if written == 0:
+        raise RuntimeError("No trainB mask tiles were written.")
+
+    _ensure_test_set(train_b_dir, test_b_dir)
+    print(f"[dataset] trainB created from {raw_mask_dir} ({written} tiles)")
+
+
+def build_cyclegan_dataset(cfg: dict) -> None:
+    _build_train_a(cfg)
+    _build_train_b(cfg)
+
 # -------------------------
 # CycleGAN training (extracted from MasterPipeline's CycleGAN block)
 # -------------------------
@@ -158,6 +315,8 @@ def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
     train_mode = str(getattr(modes_cfg, "cyclegan_train_mode", "fresh")).lower()
     resume_run_dir = getattr(modes_cfg, "cyclegan_resume_run_dir", None)
     resume_ckpt = getattr(modes_cfg, "cyclegan_resume_ckpt", None)
+
+    build_cyclegan_dataset(cfg)
 
     # Paths in config are assumed relative to CNT_SEM (your constraint)
     REPO_ROOT = str(CNT_SEM_ROOT)
@@ -217,12 +376,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Run CycleGAN TRAINING ONLY (config lives in keras/).")
     ap.add_argument(
         "--config",
-        default=str(V0_DIR / "config.yaml"),
+        default=str(DEFAULT_CONFIG_PATH),
         help="Path to config.yaml (default: CNT_SEM/CycleGAN/keras/config.yaml).",
     )
     args = ap.parse_args()
 
-    cfg_path = Path(args.config).resolve()
+    cfg_path = Path(args.config)
+    if not cfg_path.is_absolute():
+        cfg_path = CNT_SEM_ROOT / cfg_path
+    cfg_path = cfg_path.resolve()
     cfg = load_config(cfg_path)
     run_cyclegan_training(cfg, cfg_path)
 

@@ -36,11 +36,11 @@ MASK_DIR = os.path.join(
 
 OUT_DIR = os.path.join(
     CNT_SEM_ROOT,
-    "Datasets", "processed", "cyclegan", "Synthetic SEM", "2026-03-03_23-47-38tt"
+    "Datasets", "processed", "cyclegan", "Synthetic SEM", "h5_test"
 )
 
 MODEL_PATH = os.path.join(
-    CYCLEGAN_ROOT, "Models", "2026-03-03_23-47-38", "final.weights.h5"
+    CYCLEGAN_ROOT, "Models", "2026-03-06_13-59-26", "final.weights.h5"
 )
 
 

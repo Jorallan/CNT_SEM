@@ -54,20 +54,20 @@ except Exception:
 # 1) INPUT B-domain masks
 MASK_DIR = os.path.join(
     CNT_SEM_ROOT,
-    "Datasets", "raw", "masks", "unet_orientation_3", "merge_full"
+    "Datasets", "raw", "masks", "unet_orientation_7", "merge_full"
 )
 
 # 2) OUTPUT A-domain SEM-like images
 OUT_DIR = os.path.join(
     CNT_SEM_ROOT,
-    "Datasets", "processed", "cyclegan", "Synthetic SEM", "2026-02-20_15-58-55_0141ttt"
+    "Datasets", "processed", "cyclegan", "Synthetic SEM", "keras_test"
 )
 
 # 3) MODEL CHECKPOINT (use model.keras or a specific ckpt)
 MODEL_PATH = os.path.join(
     CYCLEGAN_ROOT,
-    "Models", "2026-02-20_15-58-55",
-    "ckpt_epoch-0141_gmean-1.204777.keras"
+    "Models", "2026-02-21_11-53-29",
+    "latest.keras"
 )
 
 # -------------------------------------------------------------------------
