@@ -13,9 +13,11 @@ import os
 os.environ["KERAS_BACKEND"] = "torch"
 
 import sys
+import copy
 import math
 import random
 import shutil
+import time
 import yaml
 import argparse
 from pathlib import Path
@@ -316,12 +318,21 @@ def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
     resume_run_dir = getattr(modes_cfg, "cyclegan_resume_run_dir", None)
     resume_ckpt = getattr(modes_cfg, "cyclegan_resume_ckpt", None)
 
-    build_cyclegan_dataset(cfg)
+    # Stamp this run and redirect data to a dated subfolder (mirrors h5 behaviour)
+    RUN_PREFIX = time.strftime("%Y-%m-%d_%H-%M-%S")
+    dated_base = f"CycleGAN/data/{RUN_PREFIX}"
+    cfg_run = copy.deepcopy(cfg)
+    cfg_run["paths"]["trainA"] = f"{dated_base}/trainA"
+    cfg_run["paths"]["testA"]  = f"{dated_base}/testA"
+    cfg_run["paths"]["trainB"] = f"{dated_base}/trainB"
+    cfg_run["paths"]["testB"]  = f"{dated_base}/testB"
+
+    build_cyclegan_dataset(cfg_run)
 
     # Paths in config are assumed relative to CNT_SEM (your constraint)
     REPO_ROOT = str(CNT_SEM_ROOT)
-    TRAINA_DIR = os.path.join(REPO_ROOT, P["trainA"])
-    TRAINB_DIR = os.path.join(REPO_ROOT, P["trainB"])
+    TRAINA_DIR = os.path.join(REPO_ROOT, cfg_run["paths"]["trainA"])
+    TRAINB_DIR = os.path.join(REPO_ROOT, cfg_run["paths"]["trainB"])
 
     print(f"[run_CycleGAN] CWD        : {CNT_SEM_ROOT}")
     print(f"[run_CycleGAN] CONFIG_YML  : {cfg_path}")

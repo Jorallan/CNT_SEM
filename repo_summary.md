@@ -17,14 +17,16 @@ It is a multi-workflow experiment repo rather than a single packaged library.
 ```text
 CNT_SEM/
 ├── CycleGAN/
-├── Datasets/
+│   ├── h5/          ← canonical h5 implementation
+│   └── keras/       ← older Keras-serialized implementation
+├── Datasets/        ← gitignored
 ├── FiberAnnotator/
 ├── UNet/
 │   ├── adaptive/
 │   ├── comparison.py
 │   ├── library/
 │   └── local/
-├── WGAN/
+├── WGAN/            ← gitignored
 ├── repo_summary.md
 └── tools/
 ```
@@ -41,20 +43,11 @@ The shared data root for raw SEM images, masks, intermediate tiles, and processe
 
 ### `CycleGAN/`
 
-The CycleGAN area now contains the former `2_CycleGAN` contents directly.
+Two canonical implementations, plus runtime output folders (gitignored).
 
-Important subfolders:
-
-- `V0_keras/`
-- `V1_keras/`
-- `v0_h5/`
-- `v1_h5/`
-- `v2_h5/`
-- `v3_h5/`
-- `v4_h5/`
-- `data/`
-- `Models/`
-- `images/`
+- `h5/` — current implementation. Hinge loss, spectral norm, structural loss, config persistence. Entry point: `CycleGAN/h5/run_CycleGAN.py`.
+- `keras/` — older LSGAN/Keras-serialized implementation. Entry point: `CycleGAN/keras/run_CycleGAN.py`.
+- `data/`, `Models/`, `images/` — runtime outputs, gitignored.
 
 ### `WGAN/`
 
@@ -169,8 +162,9 @@ Repo-level preprocessing and analysis scripts. This is separate from the old del
 
 ## Recommended Entry Points
 
-- WGAN workflow: [WGAN/run_wgan.py](/home/allanoah/repos/CNT_SEM/WGAN/run_wgan.py)
-- CycleGAN training: [CycleGAN/v3_h5/run_CycleGAN.py](/home/allanoah/repos/CNT_SEM/CycleGAN/v3_h5/run_CycleGAN.py)
+- WGAN workflow: `WGAN/run_wgan.py` (directory is gitignored — local only)
+- CycleGAN training (h5): [CycleGAN/h5/run_CycleGAN.py](/home/allanoah/repos/CNT_SEM/CycleGAN/h5/run_CycleGAN.py)
+- CycleGAN training (keras): [CycleGAN/keras/run_CycleGAN.py](/home/allanoah/repos/CNT_SEM/CycleGAN/keras/run_CycleGAN.py)
 - Local U-Net training/inference: [UNet/local/train_UNet.py](/home/allanoah/repos/CNT_SEM/UNet/local/train_UNet.py) and [UNet/local/infer_UNet.py](/home/allanoah/repos/CNT_SEM/UNet/local/infer_UNet.py)
 - Library U-Net training/inference: [UNet/library/train_UNet.py](/home/allanoah/repos/CNT_SEM/UNet/library/train_UNet.py) and [UNet/library/infer_UNet.py](/home/allanoah/repos/CNT_SEM/UNet/library/infer_UNet.py)
 - nnU-Net workflow: [UNet/adaptive/train_nnunet_lines.py](/home/allanoah/repos/CNT_SEM/UNet/adaptive/train_nnunet_lines.py) and [UNet/adaptive/inference_nnunet_lines.py](/home/allanoah/repos/CNT_SEM/UNet/adaptive/inference_nnunet_lines.py)

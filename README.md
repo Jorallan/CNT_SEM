@@ -23,15 +23,26 @@ Most scripts assume they are launched from the repository root:
 cd /home/allanoah/repos/CNT_SEM
 ```
 
-The CycleGAN SLURM launch pattern should use the renamed h5 entry point:
+The CycleGAN h5 entry point:
 
 ```bash
 python CycleGAN/h5/run_CycleGAN.py
 ```
 
-The previous path `CycleGAN/2_CycleGAN/v4_h5/run_CycleGAN.py` belongs to the old folder layout.
-
 ## Attribution
+
+### CycleGAN + U-Net pipeline inspiration
+
+The overall pipeline idea (using a CycleGAN to translate binary masks into synthetic SEM images and a U-Net for downstream segmentation) and the Keras CycleGAN formulation in [`CycleGAN/keras/`](CycleGAN/keras/) were inspired by the BAMresearch workflow for SEM particle segmentation:
+
+- Source repository (forked variant referenced): https://github.com/Jorallan/automatic-sem-image-segmentation-CNTNetwork
+- Upstream project: https://github.com/BAMresearch/automatic-sem-image-segmentation
+- Paper: B. Ruehle, J. F. Krumrey, V.-D. Hodoroaba, *Workflow towards Automated Segmentation of Agglomerated, Non-Spherical Particles from Electron Microscopy Images using Artificial Neural Networks*, **Scientific Reports**, 2021.
+- DOI: https://doi.org/10.1038/s41598-021-84287-6
+
+The upstream code is distributed under the MIT license (v1.1.x and later). The associated training/validation data is published under CC BY-NC-ND 4.0 and is not redistributed here. If you build on this workflow, please cite the Ruehle et al. paper.
+
+### FiberAnnotator
 
 `FiberAnnotator/` is based on the original FiberAnnotator project by Max Frei, created for the FibeR-CNN work by Max Frei and F. E. Kruis:
 

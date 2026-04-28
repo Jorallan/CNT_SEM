@@ -1,4 +1,4 @@
-﻿# =========================
+# =========================
 # CycleGAN-only config
 # Location: C:\Repos\CNT_SEM\CycleGAN\h5\config.yaml
 # =========================
@@ -27,7 +27,7 @@
 #
 # 5) Multi-scale discriminator can increase background texturing.
 #    - Start use_multiscale_disc=false
-#    - If enabled: multiscale_weight ~ 0.05–0.2 (0.5 is aggressive).
+#    - If enabled: multiscale_weight ~ 0.05-0.2 (0.5 is aggressive).
 # -----------------------------------------------------------------------------
 paths:
   # 1) Point these to your RAW files
@@ -64,10 +64,10 @@ cyclegan:
   # ---------------------------------------------------------------------------
   # TRAINING CORE
   # ---------------------------------------------------------------------------
-  batch_size: 4
-  epochs: 125
-  learning_rate: 5.0e-5                  # Fallback if lr_gen/lr_disc not set.
-  lr_gen: 5.0e-5                         # Generator LR.
+  batch_size: 1
+  epochs: 200
+  learning_rate: 1.0e-4                  # Fallback if lr_gen/lr_disc not set.
+  lr_gen: 1.0e-4                         # Generator LR.
   lr_disc: 2.5e-5                        # Discriminator LR (slightly lower to avoid D dominance).
   beta1: 0.5
   beta2: 0.999
@@ -101,10 +101,10 @@ cyclegan:
   # ---------------------------------------------------------------------------
   # LOSSES
   # ---------------------------------------------------------------------------
-  lambda_cycle_a: 13
-  lambda_cycle_b: 13
-  lambda_identity_a: 0.1
-  lambda_identity_b: 0.1
+  lambda_cycle_a: 12
+  lambda_cycle_b: 12
+  lambda_identity_a: 0.0
+  lambda_identity_b: 0.0
 
   gan_loss: "hinge"                      # "hinge" or "lsgan"
 
@@ -126,7 +126,7 @@ cyclegan:
   # ---------------------------------------------------------------------------
   use_structural_loss: true
   structural_loss_type: "sobel"
-  lambda_struct_b2a: 1                 # to suppress hallucinated edges
+  lambda_struct_b2a: 3.0                 # to suppress hallucinated edges
   structural_blur_sigma: 0.0
 
   # ---------------------------------------------------------------------------
