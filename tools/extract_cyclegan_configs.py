@@ -5,7 +5,7 @@
 Extract CycleGAN-related config knobs from all runs.
 
 Expected structure:
-C:\\Repos\\CNT_SEM\\CycleGAN\\2_CycleGAN\\Models\\<RUN_ID>\\config.yaml
+CycleGAN/Models/<RUN_ID>/config.yaml
 
 This script intentionally reads nested keys:
 - tiling.tile_size
@@ -19,8 +19,10 @@ import glob
 import csv
 from typing import Any, Dict, List, Optional, Tuple
 
+from common_io import repo_path
 
-MODELS_DIR = r"C:\Repos\CNT_SEM\CycleGAN\2_CycleGAN\Models"
+
+MODELS_DIR = repo_path("CycleGAN", "Models")
 OUT_CSV    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyclegan_config_extract.csv")
 
 

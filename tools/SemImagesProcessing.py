@@ -5,10 +5,10 @@ SemImagesProcessing.py
 Normalize SEM images to a common pixel scale using HFW parsed from filenames.
 
 Reads raw SEMs from:
-  C:\Repos\CNT_SEM\Datasets\raw\sem\raw
+  Datasets/raw/sem/raw_2
 
 Writes full-resolution normalized TIFFs to:
-  C:\Repos\CNT_SEM\Datasets\raw\sem\corrected
+  Datasets/raw/sem/corrected_2
 
 Key fix vs typical OpenCV scripts:
 - Robust Windows path reading for filenames containing non-ASCII (e.g., "µ")
@@ -21,10 +21,12 @@ import glob
 import numpy as np
 import cv2
 
+from common_io import IMAGE_EXTS, REPO_ROOT, imread_any, to_gray_u8 as common_to_gray_u8
+
 # ========= layout =========
-ROOT = r"C:\Repos\CNT_SEM"
-INPUT_DIR_RAW = os.path.join(ROOT, r"Datasets\raw\sem\raw_2")
-OUT_DIR_FULL  = os.path.join(ROOT, r"Datasets\raw\sem\corrected_2")
+ROOT = str(REPO_ROOT)
+INPUT_DIR_RAW = os.path.join(ROOT, "Datasets", "raw", "sem", "raw_2")
+OUT_DIR_FULL  = os.path.join(ROOT, "Datasets", "raw", "sem", "corrected_2")
 # =========================
 
 # ========= knobs =========
@@ -38,7 +40,7 @@ CLEAN_OUTPUT_DIR = True
 
 TARGET_WH_OVERRIDE = None       # (W,H) or None to lock to first processed image
 
-ALLOWED_EXTS = {".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp"}
+ALLOWED_EXTS = set(IMAGE_EXTS)
 PRINT_UNREADABLE = True         # print files that could not be decoded
 PRINT_SKIPPED_NO_HFW = True     # print files skipped due to missing HFW (if any)
 # =========================
@@ -60,14 +62,7 @@ def imread_anypath(path: str, flags=cv2.IMREAD_UNCHANGED):
     Windows-safe image read for paths containing non-ASCII (e.g., 'µ').
     cv2.imread can fail; np.fromfile + cv2.imdecode usually works.
     """
-    try:
-        data = np.fromfile(path, dtype=np.uint8)
-        if data.size == 0:
-            return None
-        img = cv2.imdecode(data, flags)
-        return img
-    except Exception:
-        return None
+    return imread_any(path, flags)
 
 def crop_bottom(img_gray: np.ndarray, frac: float) -> np.ndarray:
     if frac <= 0.0:
@@ -92,28 +87,7 @@ def resize_to_ppnm(img_gray: np.ndarray, ppnm_cur: float, ppnm_ref: float):
     return out, s
 
 def to_uint8_gray(img):
-    if img is None:
-        return None
-
-    if img.ndim == 3:
-        if img.shape[2] == 4:
-            img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    if img.dtype == np.uint8:
-        return img
-
-    if img.dtype == np.uint16:
-        lo, hi = np.percentile(img, [0.5, 99.5])
-        if hi <= lo:
-            lo, hi = float(img.min()), float(img.max())
-        return np.clip((img - lo) * (255.0 / max(hi - lo, 1.0)), 0, 255).astype(np.uint8)
-
-    arr = img.astype(np.float32)
-    lo, hi = np.percentile(arr, [0.5, 99.5])
-    if hi <= lo:
-        lo, hi = float(arr.min()), float(arr.max())
-    return np.clip((arr - lo) * (255.0 / max(hi - lo, 1.0)), 0, 255).astype(np.uint8)
+    return common_to_gray_u8(img)
 
 def infer_reference_ppnm_from_hfw(indir: str, window_um=(5.0, 6.0)):
     ppnms_all, ppnms_ref = [], []

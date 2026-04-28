@@ -35,20 +35,21 @@ General:
 - 0 or F         : reset zoom/pan
 """
 
-import os
 import sys
 from typing import List, Tuple, Optional
 
 import cv2
 import numpy as np
 
+from common_io import REPO_ROOT, imread_any, imwrite_any, to_gray_u8 as common_to_gray_u8
+
 
 # =============================================================================
 # USER-EDITABLE SETTINGS
 # =============================================================================
-GRAY_PATH = r"C:\Repos\CNT_SEM\Datasets\processed\cyclegan\sem_nnUNet_pred\nnunet_infer_2026-03-04_13-41-44G\nnunet_input\case00001_0000.png"
-MASK_PATH = r"C:\Repos\CNT_SEM\Datasets\processed\cyclegan\sem_nnUNet_pred\nnunet_infer_2026-03-04_13-41-44G\preds_vis_mask_255\sem_full_00001_mask255.png"
-OUTPUT_MASK_PATH = r"C:\Repos\CNT_SEM\Datasets\processed\cyclegan\sem_nnUNet_pred\nnunet_infer_2026-03-04_13-41-44G\preds_vis_mask_255\case00001_0000.png"
+GRAY_PATH = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-03-04_13-41-44G" / "nnunet_input" / "case00001_0000.png")
+MASK_PATH = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-03-04_13-41-44G" / "preds_vis_mask_255" / "sem_full_00001_mask255.png")
+OUTPUT_MASK_PATH = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-03-04_13-41-44G" / "preds_vis_mask_255" / "case00001_0000.png")
 
 OVERLAY_ALPHA = 0.45
 MASK_COLOR_BGR = (0, 0, 255)
@@ -142,46 +143,29 @@ def wheel_delta(flags: int) -> int:
 
 
 def load_gray_u8(path: str) -> np.ndarray:
-    img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    img = imread_any(path, cv2.IMREAD_UNCHANGED)
     if img is None:
         fail(f"Cannot read grayscale image: {path}")
-    if img.ndim == 3:
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    if img.ndim != 2:
-        fail(f"Unsupported grayscale shape: {img.shape}")
-
-    if img.dtype == np.uint8:
-        return img
-    if np.issubdtype(img.dtype, np.integer):
-        info = np.iinfo(img.dtype)
-        return (img.astype(np.float32) / max(info.max, 1) * 255).clip(0, 255).astype(np.uint8)
-    if np.issubdtype(img.dtype, np.floating):
-        mn, mx = float(np.nanmin(img)), float(np.nanmax(img))
-        if 0.0 <= mn and mx <= 1.0:
-            return (img * 255).clip(0, 255).astype(np.uint8)
-        if abs(mx - mn) < 1e-12:
-            return np.zeros_like(img, dtype=np.uint8)
-        return ((img - mn) / (mx - mn) * 255).clip(0, 255).astype(np.uint8)
-    fail(f"Unsupported grayscale dtype: {img.dtype}")
+    gray = common_to_gray_u8(img)
+    if gray is None:
+        fail(f"Unsupported grayscale image: shape={getattr(img, 'shape', None)} dtype={getattr(img, 'dtype', None)}")
+    return gray
 
 
 def load_mask_bool(path: str, shape_hw: Tuple[int, int]) -> np.ndarray:
-    img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    img = imread_any(path, cv2.IMREAD_UNCHANGED)
     if img is None:
         fail(f"Cannot read mask image: {path}")
-    if img.ndim == 3:
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    if img.ndim != 2:
-        fail(f"Unsupported mask shape: {img.shape}")
+    img = common_to_gray_u8(img)
+    if img is None:
+        fail(f"Unsupported mask image: shape={getattr(img, 'shape', None)} dtype={getattr(img, 'dtype', None)}")
     if img.shape != shape_hw:
         fail(f"Mask size {img.shape} != grayscale size {shape_hw}")
     return (img != 0)
 
 
 def save_mask(mask: np.ndarray, out_path: str):
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    ok = cv2.imwrite(out_path, (mask.astype(np.uint8) * 255))
-    if not ok:
+    if not imwrite_any(out_path, (mask.astype(np.uint8) * 255)):
         fail(f"Failed to save: {out_path}")
     print(f"[Saved] {out_path}")
 

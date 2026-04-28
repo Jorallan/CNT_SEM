@@ -29,20 +29,22 @@ from skimage.morphology import (
 )
 from skimage.measure import label, regionprops
 
+from common_io import IMAGE_EXTS, REPO_ROOT, imread_any as read_image_any, imwrite_any as write_image_any, to_gray_u8 as common_to_gray_u8
+
 
 # =============================================================================
 # USER SETTINGS (EDIT THESE)
 # =============================================================================
 
 # Input folders
-MASK_DIR = r"C:\Repos\CNT_SEM\Datasets\processed\cyclegan\sem_nnUNet_pred\nnunet_infer_2026-02-23_12-02-07\preds_vis_mask_255"
-SEM_DIR  = r"C:\Repos\CNT_SEM\Datasets\processed\cyclegan\sem_nnUNet_pred\nnunet_infer_2026-02-23_12-02-07\nnunet_input"
+MASK_DIR = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-02-23_12-02-07" / "preds_vis_mask_255")
+SEM_DIR  = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-02-23_12-02-07" / "nnunet_input")
 
 # Output root
-OUT_ROOT = r"C:\Repos\CNT_SEM\Datasets\processed\cyclegan\sem_nnUNet_pred\nnunet_infer_2026-02-23_12-02-07\postproc"
+OUT_ROOT = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-02-23_12-02-07" / "postproc")
 
 # File extensions to scan
-IMG_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
+IMG_EXTS = IMAGE_EXTS
 
 # Binarization
 MASK_THRESHOLD = 127          # threshold for mask images (0..255)
@@ -123,33 +125,20 @@ def ensure_dir(p: Path):
 
 
 def imread_any(path: Path, flags=cv2.IMREAD_UNCHANGED):
-    img = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), flags)
-    return img
+    return read_image_any(path, flags)
 
 
 def imwrite_any(path: Path, img: np.ndarray):
-    ext = path.suffix if path.suffix else ".png"
-    ok, buf = cv2.imencode(ext, img)
-    if not ok:
+    if not write_image_any(path, img):
         raise IOError(f"Failed to encode image: {path}")
-    buf.tofile(str(path))
 
 
 def to_gray_u8(img: np.ndarray) -> np.ndarray:
-    if img is None:
-        raise ValueError("Input image is None")
-    if img.ndim == 2:
-        g = img
-    elif img.ndim == 3:
-        if img.shape[2] == 4:
-            img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    else:
+    g = common_to_gray_u8(img)
+    if g is None:
+        if img is None:
+            raise ValueError("Input image is None")
         raise ValueError(f"Unsupported image shape: {img.shape}")
-
-    # normalize non-uint8 if needed
-    if g.dtype != np.uint8:
-        g = cv2.normalize(g, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     return g
 
 

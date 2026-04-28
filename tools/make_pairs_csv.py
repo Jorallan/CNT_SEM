@@ -1,9 +1,11 @@
 ﻿# tools/make_pairs_smart.py
 import os, re, glob, csv
 
-SEM_DIR   = os.path.join("2_CycleGAN", "generate_images", "A_from_InputMasks")
-LABEL_DIR = "Input_Masks"
-OUT_CSV   = os.path.join("3a_UNet_Instance", "pairs.csv")
+from common_io import repo_path
+
+SEM_DIR   = repo_path("CycleGAN", "generate_images", "A_from_InputMasks")
+LABEL_DIR = repo_path("Input_Masks")
+OUT_CSV   = repo_path("3a_UNet_Instance", "pairs.csv")
 
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
 

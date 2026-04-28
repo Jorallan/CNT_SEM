@@ -15,12 +15,30 @@ Endpoint rule:
 - Each CNT endpoint must be on the reachable "edge band" OR touching existing CNTs.
 - Since paths are constrained by `margin`, "edge" is defined as within (margin + END_EDGE_PX).
 - When there is no existing CNTs yet, starts are sampled on the edge band.
+
+Usage:
+  python tools/generate_unet_orientation_training_data.py
+  python tools/generate_unet_orientation_training_data.py --preset current
+  python tools/generate_unet_orientation_training_data.py --preset legacy_0
+  python tools/generate_unet_orientation_training_data.py --preset legacy_2
+
+Preset guide:
+  - legacy_0 is the default because it corresponds to the dataset currently used
+    by the downstream UNet/CycleGAN paths. It is full-resolution, non-loopy,
+    allows more stacking, and targets denser coverage than current.
+  - current is full-resolution with endpoint enforcement, edge seeding, zoomed
+    length scaling, narrower CNT widths, lower stacking, and occasional loopy CNTs.
+  - legacy_2 is a small 256x256/debug-style preset with shorter CNTs and stronger
+    curvature. It is useful for quick checks, not full-size training generation.
 """
+import argparse
 import os, json
 import numpy as np
 import cv2
 
 # ============================= CONFIG =======================================
+ROOT_DIR=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 N_IMAGES=100; IMG_SIZE=(1094,1536); SEED=99
 
 # geometry / zoom
@@ -40,6 +58,8 @@ END_EDGE_PX = 0                 # extra band beyond margin considered "edge"
 END_TOUCH_EXTRA_PX = 0          # touch radius padding beyond thickness/2
 END_EXTEND_MAX_STEPS = 1000     # extend attempts
 END_TRIM_MIN_PTS = 10           # trim floor
+ENFORCE_ENDPOINT_RULE = True
+SEED_FIRST_FROM_EDGE = True
 
 # orientation bins / outputs
 NUM_BRANCHES=6; BIN_WIDTH=np.pi/NUM_BRANCHES; BIN_JITTER_FRAC=0.2
@@ -56,13 +76,85 @@ COVERAGE_FROM_FULL_WIDTH=True
 SAVE_PROGRESS=True; VERBOSE_PER_IMAGE=False
 
 # paths
-ROOT_DIR=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIENT_ROOT=os.path.join(ROOT_DIR,"Datasets","raw","masks","unet_orientation_5")
 MERGE_FULL_DIR=os.path.join(ORIENT_ROOT,"merge_full")
 MERGE_FULL_COLOR_DIR=os.path.join(ORIENT_ROOT,"merge_full_color")
 MERGE_LINES_DIR=os.path.join(ORIENT_ROOT,"merge_lines")
 BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCHES+1)]
 STATS_DIR=os.path.join(ORIENT_ROOT,"stats")
+
+def set_orient_root(path):
+    global ORIENT_ROOT, MERGE_FULL_DIR, MERGE_FULL_COLOR_DIR, MERGE_LINES_DIR, BRANCH_DIRS, STATS_DIR
+    ORIENT_ROOT=str(path)
+    MERGE_FULL_DIR=os.path.join(ORIENT_ROOT,"merge_full")
+    MERGE_FULL_COLOR_DIR=os.path.join(ORIENT_ROOT,"merge_full_color")
+    MERGE_LINES_DIR=os.path.join(ORIENT_ROOT,"merge_lines")
+    BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCHES+1)]
+    STATS_DIR=os.path.join(ORIENT_ROOT,"stats")
+
+# Presets differ in image count/size, output folder, zoom scaling, CNT width/length
+# ranges, curvature, endpoint rules, coverage target, and stacking behavior.
+# Edit a preset's "orient_subdir" to write a new named dataset under Datasets/raw/masks.
+PRESETS={
+    "current":{
+        "N_IMAGES":100, "IMG_SIZE":(1094,1536), "SEED":99,
+        "ZOOM_RANGE":(1.0,4.0), "SCALE_WIDTH_WITH_ZOOM":True, "SCALE_LENGTH_WITH_ZOOM":True,
+        "BASE_LENGTH_RANGE":(1000,2000), "BASE_WIDTH_RANGE":(2.0,3.0),
+        "STEP_PX":2.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":3,
+        "P_LOOPY":0.03,
+        "CURV_STD_STRAIGHT_RANGE":(np.deg2rad(0.05),np.deg2rad(0.35)),
+        "CORR_STEPS_STRAIGHT_RANGE":(120,500),
+        "CURV_STD_LOOPY_RANGE":(np.deg2rad(0.5),np.deg2rad(1.4)),
+        "CORR_STEPS_LOOPY_RANGE":(300,1200),
+        "TARGET_EMPTY_FRACTION":0.70, "MAX_ACCEPTED_BUNDLES":4000, "MAX_PLACEMENT_TRIES":100,
+        "UNIFORMITY_GRID":(32,32), "UNIFORMITY_ALPHA":2.0,
+        "MAX_STACK_PER_PIXEL":3, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
+        "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":True, "SEED_FIRST_FROM_EDGE":True,
+        "orient_subdir":"unet_orientation_5",
+    },
+    "legacy_0":{
+        "N_IMAGES":50, "IMG_SIZE":(1094,1536), "SEED":123,
+        "ZOOM_RANGE":(0.5,3.0), "SCALE_WIDTH_WITH_ZOOM":True, "SCALE_LENGTH_WITH_ZOOM":False,
+        "BASE_LENGTH_RANGE":(1000,2000), "BASE_WIDTH_RANGE":(1.0,8.0),
+        "STEP_PX":2.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":0.8,
+        "P_LOOPY":0.0,
+        "CURV_STD_STRAIGHT_RANGE":(np.deg2rad(0.02),np.deg2rad(0.25)),
+        "CORR_STEPS_STRAIGHT_RANGE":(80,220),
+        "TARGET_EMPTY_FRACTION":0.50, "MAX_ACCEPTED_BUNDLES":4000, "MAX_PLACEMENT_TRIES":60,
+        "UNIFORMITY_GRID":(32,32), "UNIFORMITY_ALPHA":3.0,
+        "MAX_STACK_PER_PIXEL":6, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
+        "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":False, "SEED_FIRST_FROM_EDGE":False,
+        "orient_subdir":"unet_orientation_7",
+    },
+    "legacy_2":{
+        "N_IMAGES":5, "IMG_SIZE":(256,256), "SEED":123,
+        "ZOOM_RANGE":(0.5,3.0), "SCALE_WIDTH_WITH_ZOOM":True, "SCALE_LENGTH_WITH_ZOOM":False,
+        "BASE_LENGTH_RANGE":(250,500), "BASE_WIDTH_RANGE":(0.5,1.5),
+        "STEP_PX":4.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":2.0,
+        "P_LOOPY":0.0,
+        "CURV_STD_STRAIGHT_RANGE":(np.deg2rad(0.3),np.deg2rad(0.9)),
+        "CORR_STEPS_STRAIGHT_RANGE":(30,90),
+        "TARGET_EMPTY_FRACTION":0.70, "MAX_ACCEPTED_BUNDLES":6000, "MAX_PLACEMENT_TRIES":120,
+        "UNIFORMITY_GRID":(16,16), "UNIFORMITY_ALPHA":3.0,
+        "MAX_STACK_PER_PIXEL":6, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
+        "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":False, "SEED_FIRST_FROM_EDGE":False,
+        "orient_subdir":"unet_orientation_2",
+    },
+}
+
+ACTIVE_PRESET="legacy_0"
+
+def apply_preset(name):
+    global ACTIVE_PRESET
+    cfg=PRESETS[name]
+    for key,val in cfg.items():
+        if key=="orient_subdir":
+            continue
+        globals()[key]=val
+    set_orient_root(os.path.join(ROOT_DIR,"Datasets","raw","masks",cfg["orient_subdir"]))
+    ACTIVE_PRESET=name
+
+apply_preset(ACTIVE_PRESET)
 
 # ============================= UTILS ========================================
 def ensure_dirs():
@@ -372,7 +464,7 @@ def draw_one(idx,H,W):
 
             existing_cov = (cov>0) if COVERAGE_FROM_FULL_WIDTH else (lines>0)
             if start_xy is None:
-                if existing_cov.sum() == 0:
+                if SEED_FIRST_FROM_EDGE and existing_cov.sum() == 0:
                     sx,sy = choose_start_on_edge_band(H,W,margin)  # seed from edge band
                 else:
                     sx,sy = choose_start(H,W,margin,cov)
@@ -400,10 +492,11 @@ def draw_one(idx,H,W):
                                stop_turns, stop_self, self_dist, check)
             if axis.shape[0]<2: continue
 
-            axis = enforce_endpoint_rule(axis,H,W,margin,existing_cov,thick,
-                                         STEP_PX,curv_std,CURV_MAX_DEG_PER_STEP,cs,
-                                         stop_turns, stop_self, self_dist, check)
-            if axis is None or axis.shape[0]<2: continue
+            if ENFORCE_ENDPOINT_RULE:
+                axis = enforce_endpoint_rule(axis,H,W,margin,existing_cov,thick,
+                                             STEP_PX,curv_std,CURV_MAX_DEG_PER_STEP,cs,
+                                             stop_turns, stop_self, self_dist, check)
+                if axis is None or axis.shape[0]<2: continue
 
             m=raster_mask(axis,H,W,thick); area=int(m.sum())
             if area==0: continue
@@ -495,10 +588,12 @@ def draw_one(idx,H,W):
         "overlap_proxy":overlap_proxy,
         "unique_contacts":cc_count(overlap),
         "coverage":{"covered_fraction":float(covered.mean()),"empty_fraction":float(1.0-covered.mean())},
+        "preset":ACTIVE_PRESET,
         "rendering":{"subpixel_shift_bits":int(SHIFT_BITS),"step_px":float(STEP_PX),"line_type":"LINE_AA"},
         "curvature_mixture":{"p_loopy":float(P_LOOPY),"stop_after_turns":float(LOOPY_STOP_AFTER_TURNS),
                             "self_dist_px":float(LOOPY_SELF_DIST_PX)},
-        "endpoint_rule":{"edge_band_px":int(margin+END_EDGE_PX),"touch_extra_px":int(END_TOUCH_EXTRA_PX)}
+        "endpoint_rule":{"enabled":bool(ENFORCE_ENDPOINT_RULE),
+                         "edge_band_px":int(margin+END_EDGE_PX),"touch_extra_px":int(END_TOUCH_EXTRA_PX)}
     }
 
     branches=[]
@@ -525,18 +620,29 @@ def draw_one(idx,H,W):
     jwrite(os.path.join(MERGE_FULL_DIR, f"{base}_merge.json"), full_stats)
 
 # ================================ RUN =======================================
+def parse_args():
+    ap=argparse.ArgumentParser(
+        description="Generate synthetic CNT orientation masks.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    ap.add_argument("--preset", choices=sorted(PRESETS), default=ACTIVE_PRESET,
+                    help="Generation preset. legacy_0 and legacy_2 preserve the removed suffixed scripts.")
+    return ap.parse_args()
+
 def main():
+    args=parse_args()
+    apply_preset(args.preset)
     np.random.seed(SEED)
     ensure_dirs()
     H,W=(int(IMG_SIZE),int(IMG_SIZE)) if isinstance(IMG_SIZE,int) else (int(IMG_SIZE[0]),int(IMG_SIZE[1]))
 
-    print(f"Generating {N_IMAGES} orientation images ({H}x{W})")
+    print(f"Generating {N_IMAGES} orientation images ({H}x{W}) with preset '{ACTIVE_PRESET}'")
     print(f"Target empty fraction: {TARGET_EMPTY_FRACTION} (target covered: {1.0-TARGET_EMPTY_FRACTION:.3f})")
     print(f"Zoom: {ZOOM_RANGE}  Tile start: {USE_TILE_BASED_START} grid={UNIFORMITY_GRID} alpha={UNIFORMITY_ALPHA}")
     if LIMIT_MAX_STACK: print(f"Max stack per pixel: {MAX_STACK_PER_PIXEL} (relaxes to 12)")
     if ENABLE_HOLE_FILL_PASS: print(f"Hole-fill: iters={HOLE_FILL_ITERS}, min_radius={HOLE_FILL_MIN_RADIUS_PX}px")
     print(f"Subpixel shift: {SHIFT_BITS}  P_LOOPY={P_LOOPY}  stop_turns={LOOPY_STOP_AFTER_TURNS}")
-    print(f"Endpoint rule: ends must touch existing CNTs or edge-band (edge_band≈margin+{END_EDGE_PX})")
+    print(f"Endpoint rule: {'on' if ENFORCE_ENDPOINT_RULE else 'off'}")
     print("Output root:", ORIENT_ROOT)
 
     for i in range(N_IMAGES):

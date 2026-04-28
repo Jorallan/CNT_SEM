@@ -6,7 +6,6 @@
 # All tunable parameters are in the CONFIG section below.
 
 import os
-import glob
 import json
 import math
 from typing import Tuple, Dict
@@ -14,6 +13,8 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+
+from common_io import IMAGE_EXTS, iter_image_files, imread_any, imwrite_any
 
 
 # ============================================================
@@ -33,7 +34,7 @@ FAKE_IN_DEFAULT = os.path.join(DATASET_ROOT, "processed", "cyclegan", "sem_cycle
 REAL_OUT_DEFAULT = os.path.join(REAL_IN_DEFAULT, "processed")
 FAKE_OUT_DEFAULT = os.path.join(FAKE_IN_DEFAULT, "processed")
 
-IMG_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
+IMG_EXTS = IMAGE_EXTS
 
 
 # ============================================================
@@ -100,10 +101,7 @@ CFG = SimpleNamespace(
 # ============================================================
 
 def list_images(folder: str):
-    paths = []
-    for ext in IMG_EXTS:
-        paths.extend(glob.glob(os.path.join(folder, f"*{ext}")))
-    paths = sorted(paths)
+    paths = iter_image_files(folder, IMG_EXTS)
     if not paths:
         raise FileNotFoundError(f"No images found in {folder}")
     return paths
@@ -277,7 +275,7 @@ def first_pass_hist_and_means(real_in: str,
         print(f"[pass1] {in_dir} → {len(images)} images")
 
         for idx, path in enumerate(images):
-            gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+            gray = imread_any(path, cv2.IMREAD_GRAYSCALE)
             if gray is None:
                 print(f"[warn] Could not read {path}, skipping.")
                 continue
@@ -349,7 +347,7 @@ def second_pass_process_domain(in_dir: str,
         base = os.path.basename(path)
         out_path = os.path.join(out_dir, base)
 
-        gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        gray = imread_any(path, cv2.IMREAD_GRAYSCALE)
         if gray is None:
             print(f"[warn] Could not read {path}, skipping.")
             continue
@@ -399,7 +397,9 @@ def second_pass_process_domain(in_dir: str,
 
         gray = np.clip(gray, 0, 255).astype(np.uint8)
 
-        cv2.imwrite(out_path, gray)
+        if not imwrite_any(out_path, gray):
+            print(f"[warn] Could not write {out_path}, skipping.")
+            continue
 
         accumulate_stats(gray, acc)
 
