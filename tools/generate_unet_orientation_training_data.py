@@ -627,23 +627,112 @@ def parse_args():
     )
     ap.add_argument("--preset", choices=sorted(PRESETS), default=ACTIVE_PRESET,
                     help="Generation preset. legacy_0 and legacy_2 preserve the removed suffixed scripts.")
+    # Optional overrides; None = keep preset value
+    ap.add_argument("--output", default=None,
+                    help="Output subfolder name under Datasets/raw/masks/ (or absolute path). "
+                         "Overrides the preset's orient_subdir.")
+    ap.add_argument("--n", type=int, default=None,
+                    help="Number of images. Overrides preset N_IMAGES.")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="Random seed. Overrides preset SEED.")
+    ap.add_argument("--width-min", type=float, default=None,
+                    help="Min BASE bundle width in px (gets multiplied by zoom).")
+    ap.add_argument("--width-max", type=float, default=None,
+                    help="Max BASE bundle width in px (gets multiplied by zoom).")
+    ap.add_argument("--length-min", type=float, default=None,
+                    help="Min BASE bundle length in px.")
+    ap.add_argument("--length-max", type=float, default=None,
+                    help="Max BASE bundle length in px.")
+    ap.add_argument("--zoom-min", type=float, default=None, help="Min zoom factor.")
+    ap.add_argument("--zoom-max", type=float, default=None, help="Max zoom factor.")
+    ap.add_argument("--target-empty", type=float, default=None,
+                    help="Target empty fraction (lower = denser masks). e.g. 0.50 = ~50%% covered.")
     return ap.parse_args()
+
+def _write_generation_params(H, W):
+    """Write a small self-documenting params file inside the output folder."""
+    from datetime import datetime
+    params = {
+        "generated":         datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "script":            "tools/generate_unet_orientation_training_data.py",
+        "preset":            ACTIVE_PRESET,
+        "n_images":          int(N_IMAGES),
+        "img_size_hw":       [int(H), int(W)],
+        "seed":              int(SEED),
+        "base_width_range_px":    list(BASE_WIDTH_RANGE),
+        "base_length_range_px":   list(BASE_LENGTH_RANGE),
+        "zoom_range":             list(ZOOM_RANGE),
+        "scale_width_with_zoom":  bool(SCALE_WIDTH_WITH_ZOOM),
+        "scale_length_with_zoom": bool(SCALE_LENGTH_WITH_ZOOM),
+        "step_px":           float(STEP_PX),
+        "margin_offset_px":  int(MARGIN_OFFSET),
+        "target_empty_fraction":  float(TARGET_EMPTY_FRACTION),
+        "max_stack_per_pixel":    int(MAX_STACK_PER_PIXEL),
+        "p_loopy":           float(P_LOOPY),
+        "num_branches":      int(NUM_BRANCHES),
+        "enforce_endpoint_rule":  bool(ENFORCE_ENDPOINT_RULE),
+        "hole_fill_pass":    bool(ENABLE_HOLE_FILL_PASS),
+        "orient_root":       ORIENT_ROOT,
+    }
+    out_yaml = os.path.join(ORIENT_ROOT, "generation_params.yaml")
+    try:
+        import yaml
+        with open(out_yaml, "w") as f:
+            yaml.dump(params, f, default_flow_style=False, sort_keys=False)
+        return out_yaml
+    except ImportError:
+        out_json = os.path.join(ORIENT_ROOT, "generation_params.json")
+        with open(out_json, "w") as f:
+            json.dump(params, f, indent=2)
+        return out_json
 
 def main():
     args=parse_args()
     apply_preset(args.preset)
+
+    # Apply CLI overrides on top of preset values
+    global N_IMAGES, SEED, BASE_WIDTH_RANGE, BASE_LENGTH_RANGE, ZOOM_RANGE, TARGET_EMPTY_FRACTION
+    if args.n is not None:    N_IMAGES = int(args.n)
+    if args.seed is not None: SEED     = int(args.seed)
+    if (args.width_min is not None) or (args.width_max is not None):
+        wmin = args.width_min if args.width_min is not None else BASE_WIDTH_RANGE[0]
+        wmax = args.width_max if args.width_max is not None else BASE_WIDTH_RANGE[1]
+        BASE_WIDTH_RANGE = (float(wmin), float(wmax))
+    if (args.length_min is not None) or (args.length_max is not None):
+        lmin = args.length_min if args.length_min is not None else BASE_LENGTH_RANGE[0]
+        lmax = args.length_max if args.length_max is not None else BASE_LENGTH_RANGE[1]
+        BASE_LENGTH_RANGE = (float(lmin), float(lmax))
+    if (args.zoom_min is not None) or (args.zoom_max is not None):
+        zmin = args.zoom_min if args.zoom_min is not None else ZOOM_RANGE[0]
+        zmax = args.zoom_max if args.zoom_max is not None else ZOOM_RANGE[1]
+        ZOOM_RANGE = (float(zmin), float(zmax))
+    if args.target_empty is not None:
+        TARGET_EMPTY_FRACTION = float(args.target_empty)
+    if args.output is not None:
+        out = args.output
+        if not os.path.isabs(out):
+            out = os.path.join(ROOT_DIR, "Datasets", "raw", "masks", out)
+        set_orient_root(out)
+
     np.random.seed(SEED)
     ensure_dirs()
     H,W=(int(IMG_SIZE),int(IMG_SIZE)) if isinstance(IMG_SIZE,int) else (int(IMG_SIZE[0]),int(IMG_SIZE[1]))
 
     print(f"Generating {N_IMAGES} orientation images ({H}x{W}) with preset '{ACTIVE_PRESET}'")
+    print(f"Output root:           {ORIENT_ROOT}")
+    print(f"Base width range (px): {BASE_WIDTH_RANGE}")
+    print(f"Base length range (px):{BASE_LENGTH_RANGE}")
+    print(f"Zoom range:            {ZOOM_RANGE}")
     print(f"Target empty fraction: {TARGET_EMPTY_FRACTION} (target covered: {1.0-TARGET_EMPTY_FRACTION:.3f})")
-    print(f"Zoom: {ZOOM_RANGE}  Tile start: {USE_TILE_BASED_START} grid={UNIFORMITY_GRID} alpha={UNIFORMITY_ALPHA}")
+    print(f"Seed:                  {SEED}")
+    print(f"Tile start: {USE_TILE_BASED_START} grid={UNIFORMITY_GRID} alpha={UNIFORMITY_ALPHA}")
     if LIMIT_MAX_STACK: print(f"Max stack per pixel: {MAX_STACK_PER_PIXEL} (relaxes to 12)")
     if ENABLE_HOLE_FILL_PASS: print(f"Hole-fill: iters={HOLE_FILL_ITERS}, min_radius={HOLE_FILL_MIN_RADIUS_PX}px")
     print(f"Subpixel shift: {SHIFT_BITS}  P_LOOPY={P_LOOPY}  stop_turns={LOOPY_STOP_AFTER_TURNS}")
     print(f"Endpoint rule: {'on' if ENFORCE_ENDPOINT_RULE else 'off'}")
-    print("Output root:", ORIENT_ROOT)
+
+    params_path = _write_generation_params(H, W)
+    print(f"Params written to: {params_path}\n")
 
     for i in range(N_IMAGES):
         draw_one(i,H,W)

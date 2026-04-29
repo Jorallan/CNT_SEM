@@ -64,7 +64,9 @@ REPO_ROOT    = os.getcwd()                                 # CNT_SEM working dir
 CYCLEGAN_DIR = os.path.join(REPO_ROOT, "CycleGAN")
 THIS_DIR     = os.path.join(CYCLEGAN_DIR, "h5")
 
-CONFIG_PATH = os.path.join(THIS_DIR, "config.yaml")
+CONFIG_PATH = os.environ.get("CYCLEGAN_CONFIG_PATH") or os.path.join(THIS_DIR, "config.yaml")
+if not os.path.isabs(CONFIG_PATH):
+    CONFIG_PATH = os.path.join(REPO_ROOT, CONFIG_PATH)
 
 
 # -----------------------------------------------------------

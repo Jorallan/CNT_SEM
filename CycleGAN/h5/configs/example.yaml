@@ -1,0 +1,94 @@
+# Example CycleGAN h5 config.
+#
+# Copy this file locally, change the dataset paths, then launch with:
+#   export CYCLEGAN_CONFIG_PATH="CycleGAN/h5/configs/my_run.yaml"
+#   python CycleGAN/h5/run_CycleGAN.py
+#
+# Files in this configs directory are ignored by Git except this example, so
+# experiment-specific paths and hyperparameters can stay local.
+
+paths:
+  raw_sem: "Datasets/raw/sem/5p18micron/corrected_clahe"
+  raw_masks_bw: "Datasets/raw/masks/5p18micron/merge_full"
+
+  trainA: "CycleGAN/data/trainA"
+  testA:  "CycleGAN/data/testA"
+  trainB: "CycleGAN/data/trainB"
+  testB:  "CycleGAN/data/testB"
+
+backend:
+  keras_backend: "torch"
+
+gpu:
+  use_gpus_no: [0]
+  allow_memory_growth: true
+
+tiling:
+  tile_size: [512, 512]
+  sanitize_tile_size: false
+
+modes:
+  train_mode: "fresh"
+  resume_run_dir: ""
+  resume_ckpt: ""
+
+run:
+  use_limiter: true
+  num_simulated_masks: 100
+
+cyclegan:
+  batch_size: 1
+  epochs: 200
+  learning_rate: 1.0e-4
+  lr_gen: 1.0e-4
+  lr_disc: 2.5e-5
+  beta1: 0.5
+  beta2: 0.999
+
+  preview_interval_epochs: 1
+  use_data_loader: true
+
+  d_steps: 1
+  g_steps: 1
+
+  cyclegan_early_stop: 0
+  cyclegan_topk_k: 5
+
+  filters: 64
+  num_downsampling_blocks_gen: 3
+  num_residual_blocks_gen: 9
+  num_upsampling_blocks_gen: 3
+  num_downsampling_blocks_disc: 3
+
+  use_multiscale_disc: false
+  multiscale_downsample: 2
+  multiscale_weight: 0.02
+  num_downsampling_blocks_disc_ms: null
+
+  lambda_cycle_a: 13
+  lambda_cycle_b: 13
+  lambda_identity_a: 0.05
+  lambda_identity_b: 0.05
+
+  gan_loss: "hinge"
+  use_spectral_norm: true
+  use_r1: false
+  r1_gamma: 1.0
+  r1_interval: 8
+
+  label_smoothing_factor: 0.0
+  gaussian_noise_value: 0.0
+
+  use_structural_loss: true
+  structural_loss_type: "sobel"
+  lambda_struct_b2a: 2.0
+  structural_blur_sigma: 0.0
+
+  use_binary_crossentropy: false
+  use_linear_decay: true
+  use_skip_connection: false
+  use_resize_convolution: true
+
+  invert_images: false
+  image_pool_size: 200
+  cyclegan_subdir: "CycleGAN"

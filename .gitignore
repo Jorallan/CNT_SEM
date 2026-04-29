@@ -42,6 +42,11 @@ CycleGAN/**/images/
 CycleGAN/**/Models/
 CycleGAN/**/*.keras
 
+# Local CycleGAN h5 run configs; keep one template/example tracked.
+CycleGAN/h5/configs/*
+!CycleGAN/h5/configs/
+!CycleGAN/h5/configs/example.yaml
+
 # ============================================================
 # UNet model checkpoints and generated output images
 # ============================================================
