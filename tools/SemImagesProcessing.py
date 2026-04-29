@@ -15,6 +15,7 @@ Key fix vs typical OpenCV scripts:
   via np.fromfile + cv2.imdecode (cv2.imread often fails for such paths).
 """
 
+import argparse
 import os
 import re
 import glob
@@ -25,7 +26,7 @@ from common_io import IMAGE_EXTS, REPO_ROOT, imread_any, to_gray_u8 as common_to
 
 # ========= layout =========
 ROOT = str(REPO_ROOT)
-INPUT_DIR_RAW = os.path.join(ROOT, "Datasets", "raw", "sem", "raw_2")
+INPUT_DIR_RAW = os.path.join(ROOT, "Datasets", "raw", "sem", "raw")
 OUT_DIR_FULL  = os.path.join(ROOT, "Datasets", "raw", "sem", "corrected_2")
 # =========================
 
@@ -56,6 +57,32 @@ def parse_hfw_nm_from_name(name: str):
     if not m:
         return None
     return _to_float(m.group(1)) * 1_000.0  # µm -> nm
+
+_HFW_META_RE = re.compile(r'HFW\s*=\s*([\d.]+[eE][+\-]?\d+|[\d.]+)')
+
+def parse_hfw_nm_from_metadata(path: str):
+    try:
+        from PIL import Image as _PILImage
+        img = _PILImage.open(path)
+        meta = img.tag_v2 if hasattr(img, 'tag_v2') else {}
+        raw = meta.get(34682, "")
+        if isinstance(raw, bytes):
+            raw = raw.decode('utf-8', errors='replace')
+        elif isinstance(raw, list):
+            raw = "\n".join(str(x) for x in raw)
+        m = _HFW_META_RE.search(raw)
+        if m:
+            return float(m.group(1)) * 1e9  # m -> nm
+    except Exception:
+        pass
+    return None
+
+def get_hfw_nm(path: str, name: str):
+    """Try filename first, then FEI TIFF metadata."""
+    hfw = parse_hfw_nm_from_name(name)
+    if hfw is None:
+        hfw = parse_hfw_nm_from_metadata(path)
+    return hfw
 
 def imread_anypath(path: str, flags=cv2.IMREAD_UNCHANGED):
     """
@@ -89,6 +116,42 @@ def resize_to_ppnm(img_gray: np.ndarray, ppnm_cur: float, ppnm_ref: float):
 def to_uint8_gray(img):
     return common_to_gray_u8(img)
 
+def apply_clahe(img_gray: np.ndarray, clip_limit: float, tile_grid: int) -> np.ndarray:
+    """Contrast Limited Adaptive Histogram Equalization on a uint8 single-channel image.
+    Removes large-scale brightness/shading variations while preserving fine edges."""
+    clahe = cv2.createCLAHE(clipLimit=float(clip_limit),
+                            tileGridSize=(int(tile_grid), int(tile_grid)))
+    return clahe.apply(img_gray)
+
+def percentile_stretch_u8(img: np.ndarray, lo_pct: float = 0.5, hi_pct: float = 99.5) -> np.ndarray:
+    arr = img.astype(np.float32)
+    lo, hi = np.percentile(arr, [float(lo_pct), float(hi_pct)])
+    if hi <= lo:
+        lo, hi = float(arr.min()), float(arr.max())
+    if hi <= lo:
+        return np.zeros_like(arr, dtype=np.uint8)
+    arr = (arr - lo) / (hi - lo)
+    return np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+
+def flat_field_correct(img_gray: np.ndarray, sigma_px: float, strength: float) -> np.ndarray:
+    """
+    Mildly remove low-frequency illumination/shading before CLAHE.
+
+    strength=0 keeps the original image; strength=1 uses the full correction.
+    A large sigma preserves CNT-scale contrast and only estimates broad shading.
+    """
+    img_f = img_gray.astype(np.float32)
+    sigma = max(1.0, float(sigma_px))
+    bg = cv2.GaussianBlur(img_f, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    bg = np.maximum(bg, 1.0)
+    target_bg = float(np.median(bg))
+    corrected = img_f / bg * target_bg
+    corrected = percentile_stretch_u8(corrected)
+    alpha = float(np.clip(strength, 0.0, 1.0))
+    if alpha < 1.0:
+        corrected = cv2.addWeighted(img_gray, 1.0 - alpha, corrected, alpha, 0)
+    return corrected
+
 def infer_reference_ppnm_from_hfw(indir: str, window_um=(5.0, 6.0)):
     ppnms_all, ppnms_ref = [], []
 
@@ -98,7 +161,7 @@ def infer_reference_ppnm_from_hfw(indir: str, window_um=(5.0, 6.0)):
             continue
 
         name = os.path.basename(f)
-        hfw_nm = parse_hfw_nm_from_name(name)
+        hfw_nm = get_hfw_nm(f, name)
         if hfw_nm is None:
             continue
 
@@ -142,6 +205,40 @@ def clean_dir(dirpath: str):
             pass
 
 def main():
+    global INPUT_DIR_RAW, OUT_DIR_FULL, HFW_REF_UM_WINDOW, CLEAN_OUTPUT_DIR
+
+    ap = argparse.ArgumentParser(description="Normalize SEM images to a common pixel scale.")
+    ap.add_argument("--input",  default=INPUT_DIR_RAW,
+                    help="Input directory of raw SEM TIFFs (default: Datasets/raw/sem/raw)")
+    ap.add_argument("--output", default=OUT_DIR_FULL,
+                    help="Output directory for corrected TIFFs (default: Datasets/raw/sem/corrected_2)")
+    ap.add_argument("--hfw-ref", type=float, default=None,
+                    help="Reference HFW in µm (e.g. 5.18). Sets window to ±20%% of this value. "
+                         "Default: auto-infer from 5.0-6.0 µm group.")
+    ap.add_argument("--no-clean", action="store_true",
+                    help="Do not wipe the output directory before writing.")
+    ap.add_argument("--clahe", action="store_true",
+                    help="Apply CLAHE (local contrast equalization) before writing. "
+                         "Useful to remove uneven illumination/shading across the SEM field.")
+    ap.add_argument("--clahe-clip", type=float, default=2.0,
+                    help="CLAHE clip limit (default: 2.0). Higher = stronger local contrast.")
+    ap.add_argument("--clahe-grid", type=int, default=8,
+                    help="CLAHE tile grid size NxN (default: 8). Larger = finer local correction.")
+    ap.add_argument("--flat-field", action="store_true",
+                    help="Apply broad illumination/background flattening before CLAHE.")
+    ap.add_argument("--flat-field-sigma", type=float, default=96.0,
+                    help="Gaussian sigma in pixels for broad shading estimate (default: 96).")
+    ap.add_argument("--flat-field-strength", type=float, default=0.65,
+                    help="Blend strength for flat-field correction, 0..1 (default: 0.65).")
+    args = ap.parse_args()
+
+    INPUT_DIR_RAW = args.input if os.path.isabs(args.input) else os.path.join(ROOT, args.input)
+    OUT_DIR_FULL  = args.output if os.path.isabs(args.output) else os.path.join(ROOT, args.output)
+    if args.hfw_ref is not None:
+        HFW_REF_UM_WINDOW = (args.hfw_ref * 0.8, args.hfw_ref * 1.2)
+    if args.no_clean:
+        CLEAN_OUTPUT_DIR = False
+
     if not os.path.isdir(INPUT_DIR_RAW):
         raise FileNotFoundError(f"Input directory not found: {INPUT_DIR_RAW}")
 
@@ -160,7 +257,7 @@ def main():
         else:
             a, b = HFW_REF_UM_WINDOW
             print(f"[SemImagesProcessing] Inferred ppnm_ref = {ppnm_ref:.6f} px/nm "
-                  f"(from HFW {a:.2f}–{b:.2f} µm group or median fallback)")
+                  f"(from HFW {a:.2f}-{b:.2f} um group or median fallback)")
     else:
         ppnm_ref = None
         print("[SemImagesProcessing] Scale normalization DISABLED.")
@@ -200,7 +297,7 @@ def main():
 
         # scale normalize if possible/allowed
         if ENABLE_SCALE_NORMALIZATION and (ppnm_ref is not None):
-            hfw_nm = parse_hfw_nm_from_name(name)
+            hfw_nm = get_hfw_nm(f, name)
             if hfw_nm is None:
                 if not KEEP_FILES_WITHOUT_HFW:
                     no_hfw_skipped += 1
@@ -226,6 +323,15 @@ def main():
         if (img.shape[1], img.shape[0]) != TARGET_WH:
             img = cv2.resize(img, TARGET_WH, interpolation=cv2.INTER_AREA)
 
+        # Broad shading first, then local contrast. This avoids asking CLAHE to
+        # fix whole-field illumination while also sharpening CNT-scale contrast.
+        if args.flat_field:
+            img = flat_field_correct(img, args.flat_field_sigma, args.flat_field_strength)
+
+        # optional CLAHE (local contrast equalization) -- applied last
+        if args.clahe:
+            img = apply_clahe(img, args.clahe_clip, args.clahe_grid)
+
         out_full = os.path.join(OUT_DIR_FULL, f"sem_full_{kept:05d}.tif")
         ok = cv2.imwrite(out_full, img)
         if not ok:
@@ -237,8 +343,11 @@ def main():
 
     print(f"[SemImagesProcessing] Input:  {INPUT_DIR_RAW}")
     print(f"[SemImagesProcessing] Output: {OUT_DIR_FULL}")
+    flat_str = (f"flat-field(sigma={args.flat_field_sigma},strength={args.flat_field_strength})"
+                if args.flat_field else "flat-field:OFF")
+    clahe_str = f"clahe(clip={args.clahe_clip},grid={args.clahe_grid})" if args.clahe else "clahe:OFF"
     print(f"[SemImagesProcessing] Wrote {kept} TIFFs | scaled:{scaled} | no-HFW kept:{no_hfw_kept} | "
-          f"no-HFW skipped:{no_hfw_skipped} | unreadable:{unreadable}")
+          f"no-HFW skipped:{no_hfw_skipped} | unreadable:{unreadable} | {flat_str} | {clahe_str}")
 
     if PRINT_UNREADABLE and unreadable_list:
         print("[SemImagesProcessing][UNREADABLE] cv2.imdecode failed for:")
