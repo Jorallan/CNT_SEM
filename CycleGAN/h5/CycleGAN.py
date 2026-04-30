@@ -13,6 +13,12 @@ import yaml  # <-- ADDED
 
 import HelperFunctions
 
+REALISM_SCORE_NUM_IMG = 20
+REALISM_SCORE_EVERY = 1
+REALISM_KID_SUBSETS = 10
+REALISM_TILE = 256
+REALISM_STRIDE = 128
+
 if os.environ.get("KERAS_BACKEND", "") == "torch":
     import torch
 elif os.environ.get("KERAS_BACKEND", "") == "tensorflow":
@@ -206,6 +212,11 @@ class CycleGAN:
         # Callbacks control
         self.cyclegan_early_stop = 0
         self.cyclegan_topk_k = 10
+        self.num_score_img = REALISM_SCORE_NUM_IMG
+        self.score_every = REALISM_SCORE_EVERY
+        self.kid_subsets = REALISM_KID_SUBSETS
+        self.score_tile = REALISM_TILE
+        self.score_stride = REALISM_STRIDE
 
         # Subdir naming (for robustness if repo is reorganized)
         self.cyclegan_subdir = "CycleGAN"
@@ -363,6 +374,11 @@ class CycleGAN:
             "cyclegan_early_stop": int(self.cyclegan_early_stop) if isinstance(self.cyclegan_early_stop, (int, float)) else self.cyclegan_early_stop,
             "cyclegan_topk_k": int(self.cyclegan_topk_k),
             "preview_interval_epochs": int(self.preview_interval_epochs),
+            "num_score_img": int(self.num_score_img),
+            "score_every": int(self.score_every),
+            "kid_subsets": int(self.kid_subsets),
+            "score_tile": int(self.score_tile),
+            "score_stride": int(self.score_stride),
             "d_steps": int(self.d_steps),
             "g_steps": int(self.g_steps),
             "config_yaml_path": self.config_yaml_path,
@@ -619,8 +635,12 @@ class CycleGAN:
             self.test_a,
             self.test_b,
             output_dir=os.path.join(self.root_dir, self.cyclegan_subdir, "images", self.prefix),
-            num_img=2,            # <--- 2 images for the preview grid
-            num_score_img=20,     # <--- 10 images for a highly accurate score
+            num_img=2,
+            num_score_img=self.num_score_img,
+            score_every=self.score_every,
+            kid_subsets=self.kid_subsets,
+            score_tile=self.score_tile,
+            score_stride=self.score_stride,
             save_every=self.preview_interval_epochs,
         )
 
@@ -1834,23 +1854,40 @@ class TopKCheckpoint(keras.callbacks.Callback):
 
 
 class GANMonitor(keras.callbacks.Callback):
-    def __init__(self, test_a, test_b, output_dir, num_img=2, num_score_img=20, save_every=1):
+    def __init__(
+        self,
+        test_a,
+        test_b,
+        output_dir,
+        num_img=2,
+        num_score_img=REALISM_SCORE_NUM_IMG,
+        save_every=1,
+        score_every=REALISM_SCORE_EVERY,
+        kid_subsets=REALISM_KID_SUBSETS,
+        score_tile=REALISM_TILE,
+        score_stride=REALISM_STRIDE,
+    ):
         super(GANMonitor, self).__init__()
         self.num_img = num_img
-        self.num_score_img = num_score_img  # <--- Added this line
+        self.num_score_img = int(num_score_img)
         self.test_a = test_a
         self.test_b = test_b
         self.output_dir = output_dir
         self.save_every = 1 if save_every is None else int(save_every)
+        self.score_every = 1 if score_every is None else int(score_every)
+        self.kid_subsets = max(1, int(kid_subsets))
+        self.score_tile = int(score_tile)
+        self.score_stride = int(score_stride)
 
     def on_epoch_end(self, epoch, logs=None):
         logs = logs or {}
+        logs.setdefault("ckpt_score", None)
 
-        # Use the new scoring variable here!
-        try:
-            logs["ckpt_score"] = float(self.compute_ckpt_score(self.model, nex=self.num_score_img))
-        except Exception as e:
-            print(f"[GANMonitor] WARNING: failed to compute ckpt_score: {e}")
+        if self.score_every > 0 and (epoch + 1) % self.score_every == 0:
+            try:
+                logs["ckpt_score"] = float(self.compute_ckpt_score(self.model, nex=self.num_score_img))
+            except Exception as e:
+                print(f"[GANMonitor] WARNING: failed to compute ckpt_score: {e}")
 
         if self.save_every <= 0:
             return
@@ -1860,63 +1897,123 @@ class GANMonitor(keras.callbacks.Callback):
         # This keeps using the original 2 for the preview images
         self.plot_reconstruction(self.model, epoch + 1, nex=self.num_img)
 
+    # --------------------------------------------------------------
+    # Realism-based checkpoint score (KID + radial power spectrum)
+    # --------------------------------------------------------------
+    # KID: Bińkowski et al. 2018, "Demystifying MMD GANs". Unbiased at small
+    #      sample counts, unlike FID. InceptionV3 features.
+    # RPS: average radial Fourier power spectrum of patches, log-scaled. Catches
+    #      over-sharpened / cartoon outputs whose frequency content is wrong.
+    # The previous contrast+edge score unboundedly rewarded white-on-black
+    # outputs and selected unrealistic checkpoints; this replaces it.
+    def _to_uint8_rgb(self, arr_neg11):
+        import torch
+        a = np.asarray(arr_neg11)
+        if a.ndim == 3:
+            a = a[..., None]
+        a = a[..., 0]
+        a = np.clip((a + 1.0) * 127.5, 0, 255).astype(np.uint8)
+        a3 = np.stack([a, a, a], axis=1)
+        return torch.from_numpy(a3)
+
+    def _tile_neg11(self, arr_neg11, tile=256, stride=128):
+        a = np.asarray(arr_neg11)
+        out = []
+        for k in range(a.shape[0]):
+            img = a[k, :, :, 0]
+            H, W = img.shape
+            if H < tile or W < tile:
+                continue
+            for y in range(0, H - tile + 1, stride):
+                for x in range(0, W - tile + 1, stride):
+                    out.append(img[y:y+tile, x:x+tile])
+        if not out:
+            return np.empty((0, tile, tile, 1), dtype=a.dtype)
+        return np.stack(out, axis=0)[..., None]
+
+    def _radial_power_spectrum(self, tiles_neg11):
+        arr = np.asarray(tiles_neg11)[..., 0].astype(np.float32)
+        if arr.shape[0] == 0:
+            return np.zeros(1, dtype=np.float32)
+        N, H, W = arr.shape
+        arr = arr - arr.mean(axis=(1, 2), keepdims=True)
+        wy = np.hanning(H).astype(np.float32)[:, None]
+        wx = np.hanning(W).astype(np.float32)[None, :]
+        arr = arr * (wy * wx)
+        F = np.fft.fftshift(np.fft.fft2(arr, axes=(1, 2)), axes=(1, 2))
+        P = F.real * F.real + F.imag * F.imag
+        cy, cx = H // 2, W // 2
+        yy, xx = np.indices((H, W))
+        r = np.sqrt((yy - cy) ** 2 + (xx - cx) ** 2)
+        n_bins = min(H, W) // 2
+        r_int = np.clip(r.astype(int), 0, n_bins - 1).ravel()
+        counts = np.bincount(r_int, minlength=n_bins)[:n_bins].astype(np.float64) + 1e-12
+        rps = np.zeros((N, n_bins), dtype=np.float64)
+        for k in range(N):
+            rps[k] = np.bincount(r_int, weights=P[k].ravel(), minlength=n_bins)[:n_bins] / counts
+        return np.log1p(rps.mean(axis=0))
+
+    def _ensure_realism_init(self):
+        if getattr(self, "_realism_ready", False):
+            return
+        real_tiles = self._tile_neg11(self.test_a, tile=self.score_tile, stride=self.score_stride)
+        self._real_rps = self._radial_power_spectrum(real_tiles)
+        self._real_tiles_u8_rgb = self._to_uint8_rgb(real_tiles)
+        n = int(self._real_tiles_u8_rgb.shape[0])
+        # KID needs subset_size <= min(n_real, n_fake).
+        self._kid_subset_size = max(2, min(self.kid_subsets, n))
+        self._realism_ready = True
+        print(f"[GANMonitor] realism eval ready: {n} real tiles "
+              f"(subset_size={self._kid_subset_size}, subsets={self.kid_subsets}, "
+              f"tile={self.score_tile}, stride={self.score_stride}, rps_bins={len(self._real_rps)})")
+
     def compute_ckpt_score(self, model, nex=4):
         """
-        Lower is better.
-        Scores the B->A (Mask->SEM) generator by ensuring:
-        1. The foreground (tubes) is generally brighter than the background.
-        2. The mask boundaries are sharply drawn.
-        It DOES NOT penalize realistic noise or internal tube shading.
+        Lower is better. KID(real,fake) + alpha * L1(log radial power spectrum).
+        Realism-based, unbiased at small sample counts.
         """
+        try:
+            from torchmetrics.image.kid import KernelInceptionDistance
+        except Exception as e:
+            raise RuntimeError(
+                "compute_ckpt_score needs torchmetrics[image]: "
+                "`pip install torchmetrics[image]`"
+            ) from e
+        import torch
+
+        self._ensure_realism_init()
+        if self._real_tiles_u8_rgb.shape[0] == 0:
+            return 0.0
+
         n = min(int(nex), len(self.test_b))
-
-        scores = []
+        fakes = []
         for i in range(n):
-            mask = self.test_b[i:i+1]
-            
-            # Generate Fake SEM
-            fakeA_t = model.gen_b(mask, training=False)
+            fakeA_t = model.gen_b(self.test_b[i:i+1], training=False)
             fakeA = CycleGanModel.to_numpy_array(fakeA_t)[0, :, :, 0]
+            fakes.append(fakeA[..., None])
+        if not fakes:
+            return float("inf")
+        fakes = np.stack(fakes, axis=0)
 
-            m = mask[0, :, :, 0]
-            m01 = ((m + 1.0) * 0.5) > 0.5           # boolean mask
-            f01 = (fakeA + 1.0) * 0.5               # [0,1] float fake SEM
+        fake_tiles = self._tile_neg11(fakes, tile=self.score_tile, stride=self.score_stride)
+        if fake_tiles.shape[0] == 0:
+            return float("inf")
 
-            # --- 1. Contrast Score (Prevents Hallucinations) ---
-            # We want the tubes to be distinct from the background.
-            if np.any(m01) and np.any(~m01):
-                fg_mean = float(np.mean(f01[m01]))
-                bg_mean = float(np.mean(f01[~m01]))
-                
-                # We want (fg_mean - bg_mean) to be a large positive number.
-                # Since lower score is better, we make this negative.
-                # If it hallucinates tubes in the background, bg_mean goes up, ruining this score.
-                contrast_score = - (fg_mean - bg_mean) 
-            else:
-                contrast_score = 0.0
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        sub = min(self._kid_subset_size, fake_tiles.shape[0])
+        kid = KernelInceptionDistance(subset_size=sub, subsets=self.kid_subsets, normalize=False).to(device)
+        kid.update(self._real_tiles_u8_rgb.to(device), real=True)
+        kid.update(self._to_uint8_rgb(fake_tiles).to(device), real=False)
+        kid_mean, _ = kid.compute()
+        kid_val = float(kid_mean)
 
-            # --- 2. Boundary Score (Ensures Accurate Shapes) ---
-            m_float = m01.astype(np.float32)
-            fx = ndimage.sobel(f01, axis=1, mode="reflect")
-            fy = ndimage.sobel(f01, axis=0, mode="reflect")
-            mx = ndimage.sobel(m_float, axis=1, mode="reflect")
-            my = ndimage.sobel(m_float, axis=0, mode="reflect")
-            
-            f_edge = np.sqrt(fx*fx + fy*fy)
-            m_edge = np.sqrt(mx*mx + my*my)
+        fake_rps = self._radial_power_spectrum(fake_tiles)
+        denom = float(np.mean(np.abs(self._real_rps))) + 1e-6
+        rps_dist = float(np.mean(np.abs(self._real_rps - fake_rps)) / denom)
 
-            f_edge /= (np.mean(f_edge) + 1e-6)
-            m_edge /= (np.mean(m_edge) + 1e-6)
-
-            # Penalize only missing boundaries to allow for internal texture
-            missing_edges = np.maximum(0, m_edge - f_edge)
-            edge_score = float(np.mean(missing_edges))
-
-            # Combine scores. Lower is better. 
-            score = contrast_score + edge_score
-            scores.append(score)
-
-        return float(np.mean(scores)) if scores else float("inf")
+        # alpha keeps RPS in the same ~order as KID so neither term dominates.
+        alpha = 0.5
+        return kid_val + alpha * rps_dist
 
     def plot_reconstruction(self, model, epoch, nex=2):
         w = self.test_a.shape[2]

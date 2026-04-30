@@ -58,6 +58,7 @@ UNet/**/runs/
 UNet/**/checkpoints*/
 UNet/**/outputs*/
 UNet/library/runs/
+UNet/library/configs/
 UNet/adaptive/*/nnUNet_preprocessed/
 UNet/adaptive/*/nnUNet_raw/
 UNet/adaptive/*/nnUNet_results/
@@ -75,6 +76,11 @@ WGAN/
 UNet/library/.vendor/
 venv/
 .venv/
+
+# ============================================================
+# CycleGAN training logs (local only)
+# ============================================================
+CycleGAN/CycleGAN_Training_Log.xlsx
 
 # ============================================================
 # Logs and model artifacts

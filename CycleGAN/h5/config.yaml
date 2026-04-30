@@ -81,6 +81,14 @@ cyclegan:
   cyclegan_early_stop: 0
   cyclegan_topk_k: 5
 
+  # Checkpoint realism score. These are the default full-score settings now that
+  # Inception weights are cached on the cluster.
+  num_score_img: 20
+  score_every: 1
+  kid_subsets: 10
+  score_tile: 256
+  score_stride: 128
+
   # ---------------------------------------------------------------------------
   # ARCHITECTURE (must match when loading weights)
   # ---------------------------------------------------------------------------
@@ -101,10 +109,10 @@ cyclegan:
   # ---------------------------------------------------------------------------
   # LOSSES
   # ---------------------------------------------------------------------------
-  lambda_cycle_a: 12
-  lambda_cycle_b: 12
-  lambda_identity_a: 0.0
-  lambda_identity_b: 0.0
+  lambda_cycle_a: 13
+  lambda_cycle_b: 13
+  lambda_identity_a: 0.05
+  lambda_identity_b: 0.05
 
   gan_loss: "hinge"                      # "hinge" or "lsgan"
 
@@ -126,7 +134,7 @@ cyclegan:
   # ---------------------------------------------------------------------------
   use_structural_loss: true
   structural_loss_type: "sobel"
-  lambda_struct_b2a: 3.0                 # to suppress hallucinated edges
+  lambda_struct_b2a: 2.0                 # softer than 3.0 to allow natural CNT edge falloff
   structural_blur_sigma: 0.0
 
   # ---------------------------------------------------------------------------
