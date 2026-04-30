@@ -273,7 +273,7 @@ class CycleGAN:
         # -------------------------
         self.root_dir = root_dir
         self.image_shape = image_shape
-        self.prefix = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
+        self.prefix = config.get("run_prefix") or time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
 
         self.model_dir = os.path.join(self.root_dir, self.cyclegan_subdir, "Models")
 

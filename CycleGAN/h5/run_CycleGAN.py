@@ -94,7 +94,9 @@ cyc_cfg = SimpleNamespace(**CFG.get("cyclegan", {}))
 paths_cfg = CFG.get("paths", {})
 
 
-RUN_PREFIX = time.strftime("%Y-%m-%d_%H-%M-%S")
+_job_id = os.environ.get("SLURM_JOB_ID", "")
+_suffix = _job_id[-2:] if _job_id else time.strftime("%S")
+RUN_PREFIX = time.strftime("%Y-%m-%d_%H-%M-") + _suffix
 
 
 # -----------------------------------------------------------
@@ -203,22 +205,17 @@ def build_trainA():
     if not sem_files:
         raise RuntimeError("No SEM images found")
 
-    sem_stack = HelperFunctions.load_and_preprocess_images(
-        RAW_SEM_DIR,
-        normalization_range=None,
-        output_channels=1
-    )
-
     filenames = HelperFunctions.get_image_file_paths_from_directory(RAW_SEM_DIR)
 
     clear_directory(TRAINA_DIR)
 
     written = 0
 
-    for i, img in enumerate(sem_stack):
+    for i, path in enumerate(filenames):
 
+        img = np.array(Image.open(path).convert("L"), dtype="float32")[:, :, np.newaxis]
         img_mean = float(np.mean(img))
-        base = os.path.splitext(os.path.basename(filenames[i]))[0]
+        base = os.path.splitext(os.path.basename(path))[0]
 
         tiles = HelperFunctions.tile_image(
             img,
