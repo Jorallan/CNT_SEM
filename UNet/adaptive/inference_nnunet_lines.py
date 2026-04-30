@@ -57,33 +57,33 @@ ROOT_DIR = (ADAPTIVE_DIR / ".." / "..").resolve()  # CNT_SEM root
 # =============================================================================
 
 # --- nnU-Net identity (must match training) ---
-DATASET_ID = 201
+DATASET_ID = 202
 NNUNET_CONFIG = "2d"       # "2d" for SEM tiles
 NNUNET_FOLDS = "all"       # "all" OR "0".."4" (must match what you trained)
-CHECKPOINT_NAME = "checkpoint_best.pth"  # "checkpoint_best.pth" or "checkpoint_final.pth"
+CHECKPOINT_NAME = "latest.pth"  # compact exports may use latest.pth; classic nnU-Net uses checkpoint_*.pth
 NNUNET_DEVICE = "cuda"  # "cuda" on GPU nodes, "cpu" for login/head-node testing
 
 # --- Model type switch ---
 # "standard" -> uses default plans (no -p)
 # "resenc"   -> adds -p nnUNetResEncUNet{M|L|XL}Plans
 MODEL_TYPE = "resenc"  # "standard" | "resenc"
-RESENC_PRESET = "L"    # "M" | "L" | "XL" (only used if MODEL_TYPE="resenc")
+RESENC_PRESET = "XL"    # "M" | "L" | "XL" (only used if MODEL_TYPE="resenc")
 
 # Trainer used during training (usually default nnUNetTrainer). Keep None unless you truly used a custom trainer.
-NNUNET_TRAINER: Optional[str] = None  # None -> default (nnUNetTrainer)
+NNUNET_TRAINER: Optional[str] = "nnUNetTrainerDA5"  # None -> default (nnUNetTrainer)
 
 # --- Where nnU-Net training runs live ---
 # If REL_NNUNET_RUN_DIR is None, the script picks the most recent
 # timestamped run folder under UNet/adaptive that contains nnUNet_* folders.
-REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive")
-REL_NNUNET_RUN_DIR: Optional[str] = None
+REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive", "runs")
+REL_NNUNET_RUN_DIR: Optional[str] = "2026-04-29_18-04-43"
 
 # --- Input SEM images you want to predict on (folder with images) ---
-REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "corrected_2")
+REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "1p66micron", "corrected_ff")
 #REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem")
 
 # --- Output root for this inference run (will create a timestamped subfolder) ---
-REL_OUTPUT_ROOT = os.path.join("Datasets", "processed", "unet", "adaptive", "nnunet_lines")
+REL_OUTPUT_ROOT = os.path.join("Datasets", "processed", "unet", "sem_nnUNet_pred")
 
 # --- Conversion ---
 FORCE_PNG_8BIT = True  # recommended True
@@ -120,6 +120,14 @@ def list_images(d: Path) -> List[Path]:
     return sorted([p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMG_EXTS])
 
 
+def has_nnunet_layout(path: Path) -> bool:
+    return all((path / name).is_dir() for name in ("nnUNet_raw", "nnUNet_preprocessed", "nnUNet_results"))
+
+
+def has_compact_export(path: Path) -> bool:
+    return (path / "config.json").is_file() and any((path / name).is_file() for name in ("latest.pth", "best.pth"))
+
+
 def resolve_training_run_dir() -> Path:
     if REL_NNUNET_RUN_DIR:
         requested = Path(REL_NNUNET_RUN_DIR)
@@ -136,20 +144,79 @@ def resolve_training_run_dir() -> Path:
         candidates = sorted(
             p
             for p in base_dir.iterdir()
-            if p.is_dir()
-            and (p / "nnUNet_raw").is_dir()
-            and (p / "nnUNet_preprocessed").is_dir()
-            and (p / "nnUNet_results").is_dir()
+            if p.is_dir() and (has_nnunet_layout(p) or has_compact_export(p))
         )
         if not candidates:
             raise RuntimeError(
-                f"No training run folders with nnUNet_* contents found in: {base_dir}"
+                f"No classic or compact nnU-Net training run folders found in: {base_dir}"
             )
         run_dir = candidates[-1]
 
     if not run_dir.is_dir():
         raise RuntimeError(f"nnU-Net training run dir not found: {run_dir}")
     return run_dir
+
+
+def prepare_compact_export(run_dir: Path, requested_checkpoint: str) -> Dict[str, object]:
+    import torch
+
+    run_cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    checkpoint = None
+    checkpoint_src = None
+    errors = []
+    for name in dict.fromkeys((requested_checkpoint, "latest.pth", "best.pth")):
+        candidate = run_dir / name
+        if not candidate.is_file():
+            continue
+        try:
+            checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
+            checkpoint_src = candidate
+            break
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+
+    if checkpoint is None or checkpoint_src is None:
+        details = "; ".join(errors) if errors else "no checkpoint files found"
+        raise RuntimeError(f"No readable checkpoint in compact run {run_dir}: {details}")
+    if checkpoint_src.name != requested_checkpoint:
+        print(f"[compact] Using {checkpoint_src.name}; requested {requested_checkpoint} was not usable.")
+
+    init_args = checkpoint.get("init_args", {})
+    plans = init_args.get("plans")
+    dataset_json = init_args.get("dataset_json")
+    if not isinstance(plans, dict) or not isinstance(dataset_json, dict):
+        raise RuntimeError(f"Checkpoint lacks embedded plans/dataset_json: {checkpoint_src}")
+
+    dataset_id = int(run_cfg.get("dataset_id") or DATASET_ID)
+    config = str(run_cfg.get("nnunet_config") or init_args.get("configuration") or NNUNET_CONFIG)
+    folds = str(run_cfg.get("nnunet_folds") or init_args.get("fold") or NNUNET_FOLDS)
+    trainer = str(run_cfg.get("nnunet_trainer") or checkpoint.get("trainer_name") or NNUNET_TRAINER or "nnUNetTrainer")
+    plans_name = str(plans.get("plans_name") or resenc_plans_identifier(RESENC_PRESET))
+    dataset_name = str(plans.get("dataset_name") or f"Dataset{dataset_id:03d}")
+
+    for name in ("nnUNet_raw", "nnUNet_preprocessed", "nnUNet_results"):
+        ensure_dir(run_dir / name)
+
+    model_dir = run_dir / "nnUNet_results" / dataset_name / f"{trainer}__{plans_name}__{config}"
+    fold_dir = model_dir / f"fold_{folds}"
+    ensure_dir(fold_dir)
+
+    (model_dir / "plans.json").write_text(json.dumps(plans, indent=2), encoding="utf-8")
+    (model_dir / "dataset.json").write_text(json.dumps(dataset_json, indent=2), encoding="utf-8")
+
+    checkpoint_dst = fold_dir / checkpoint_src.name
+    if not checkpoint_dst.exists() or checkpoint_dst.stat().st_size != checkpoint_src.stat().st_size:
+        shutil.copy2(checkpoint_src, checkpoint_dst)
+
+    return {
+        "checkpoint_path": checkpoint_dst,
+        "checkpoint": checkpoint_src.name,
+        "dataset_id": dataset_id,
+        "config": config,
+        "folds": folds,
+        "trainer": trainer,
+        "plans": plans_name,
+    }
 
 
 def load_sem_as_uint8_grayscale(path: Path) -> np.ndarray:
@@ -416,6 +483,22 @@ def main() -> None:
     nnunet_raw = train_run_dir / "nnUNet_raw"
     nnunet_pre = train_run_dir / "nnUNet_preprocessed"
     nnunet_res = train_run_dir / "nnUNet_results"
+    dataset_id = int(DATASET_ID)
+    nnunet_config = NNUNET_CONFIG
+    nnunet_folds = NNUNET_FOLDS
+    checkpoint_name = cli.checkpoint
+    trainer, plans = build_trainer_plans(MODEL_TYPE)
+
+    if has_compact_export(train_run_dir):
+        compact = prepare_compact_export(train_run_dir, cli.checkpoint)
+        checkpoint_name = str(compact["checkpoint"])
+        dataset_id = int(compact["dataset_id"])
+        nnunet_config = str(compact["config"])
+        nnunet_folds = str(compact["folds"])
+        trainer = str(compact["trainer"])
+        plans = str(compact["plans"])
+        print(f"[compact] Reconstructed nnU-Net results layout from: {train_run_dir}")
+        print(f"[compact] CLI checkpoint path: {compact['checkpoint_path']}")
 
     # input/output
     input_dir = abs_from_root(cli.input_dir)
@@ -469,17 +552,14 @@ def main() -> None:
     env["nnUNet_preprocessed"] = str(nnunet_pre)
     env["nnUNet_results"] = str(nnunet_res)
 
-    # trainer/plans robust switch
-    trainer, plans = build_trainer_plans(MODEL_TYPE)
-
     # nnU-Net predict args
     args = [
-        "-d", str(int(DATASET_ID)),
-        "-c", NNUNET_CONFIG,
-        "-f", NNUNET_FOLDS,
+        "-d", str(dataset_id),
+        "-c", nnunet_config,
+        "-f", nnunet_folds,
         "-i", str(stage_in),
         "-o", str(preds_raw),
-        "-chk", cli.checkpoint,
+        "-chk", checkpoint_name,
         "-device", cli.device,
     ]
     if trainer:
@@ -491,22 +571,22 @@ def main() -> None:
     print(f"[paths] nnU-Net train run  : {train_run_dir}")
     print(f"[paths] input SEM dir      : {input_dir}")
     print(f"[paths] output run dir     : {out_run}")
-    print(f"[nnunet] dataset/config    : {DATASET_ID}/{NNUNET_CONFIG}, folds={NNUNET_FOLDS}")
+    print(f"[nnunet] dataset/config    : {dataset_id}/{nnunet_config}, folds={nnunet_folds}")
     print(f"[nnunet] model_type        : {MODEL_TYPE} (trainer={trainer or 'default'}, plans={plans or 'default'})")
-    print(f"[nnunet] checkpoint        : {cli.checkpoint}")
+    print(f"[nnunet] checkpoint        : {checkpoint_name}")
     print(f"[nnunet] device            : {cli.device}")
 
     nnunet_prefix, nnunet_resolved = resolve_nnunet_cmd("nnUNetv2_predict")
     run_info: Dict[str, object] = {
         "start_time_local": start_stamp,
-        "dataset_id": int(DATASET_ID),
-        "config": NNUNET_CONFIG,
-        "folds": NNUNET_FOLDS,
+        "dataset_id": dataset_id,
+        "config": nnunet_config,
+        "folds": nnunet_folds,
         "trainer": trainer,
         "plans": plans,
         "model_type": MODEL_TYPE,
         "resenc_preset": RESENC_PRESET if MODEL_TYPE.strip().lower() == "resenc" else "n/a",
-        "checkpoint": cli.checkpoint,
+        "checkpoint": checkpoint_name,
         "device": cli.device,
         "nnunet_predict_resolved": nnunet_resolved,
         "paths": {
