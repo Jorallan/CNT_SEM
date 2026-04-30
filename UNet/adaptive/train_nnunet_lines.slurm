@@ -27,4 +27,7 @@ if torch.cuda.is_available():
     print("GPU:", torch.cuda.get_device_name(0))
 PY
 
-python UNet/adaptive/train_nnunet_lines.py
+python UNet/adaptive/train_nnunet_lines.py \
+    --model-mode resenc \
+    --resenc-preset XL \
+    --trainer nnUNetTrainerDA5
