@@ -60,7 +60,7 @@ ROOT_DIR = (ADAPTIVE_DIR / ".." / "..").resolve()  # CNT_SEM root
 DATASET_ID = 202
 NNUNET_CONFIG = "2d"       # "2d" for SEM tiles
 NNUNET_FOLDS = "all"       # "all" OR "0".."4" (must match what you trained)
-CHECKPOINT_NAME = "latest.pth"  # compact exports may use latest.pth; classic nnU-Net uses checkpoint_*.pth
+CHECKPOINT_NAME = "best.pth"  # compact exports may use latest.pth; classic nnU-Net uses checkpoint_*.pth
 NNUNET_DEVICE = "cuda"  # "cuda" on GPU nodes, "cpu" for login/head-node testing
 
 # --- Model type switch ---
@@ -76,7 +76,7 @@ NNUNET_TRAINER: Optional[str] = "nnUNetTrainerDA5"  # None -> default (nnUNetTra
 # If REL_NNUNET_RUN_DIR is None, the script picks the most recent
 # timestamped run folder under UNet/adaptive that contains nnUNet_* folders.
 REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive", "runs")
-REL_NNUNET_RUN_DIR: Optional[str] = "2026-04-29_18-04-43"
+REL_NNUNET_RUN_DIR: Optional[str] = "2026-05-01_18-27-00"
 
 # --- Input SEM images you want to predict on (folder with images) ---
 REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "corrected_1", "corrected")
@@ -187,7 +187,7 @@ def prepare_compact_export(run_dir: Path, requested_checkpoint: str) -> Dict[str
     if not isinstance(plans, dict) or not isinstance(dataset_json, dict):
         raise RuntimeError(f"Checkpoint lacks embedded plans/dataset_json: {checkpoint_src}")
 
-    dataset_id = int(run_cfg.get("dataset_id") or DATASET_ID)
+    dataset_id = int(run_cfg.get("dataset_id") or run_cfg.get("dataset", {}).get("id") or DATASET_ID)
     config = str(run_cfg.get("nnunet_config") or init_args.get("configuration") or NNUNET_CONFIG)
     folds = str(run_cfg.get("nnunet_folds") or init_args.get("fold") or NNUNET_FOLDS)
     trainer = str(run_cfg.get("nnunet_trainer") or checkpoint.get("trainer_name") or NNUNET_TRAINER or "nnUNetTrainer")

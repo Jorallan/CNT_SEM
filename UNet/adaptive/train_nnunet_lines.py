@@ -817,6 +817,7 @@ def main() -> None:
         rp.log.write("[stage] nnUNetv2_plan_and_preprocess")
         planner_logged = plan_and_preprocess(env, rp.log, mode)
 
+        write_config_json(rp, mode, planner_logged, trainer_logged, sem_dir, mask_dir, images_ts_src, num_pairs)
         rp.log.write("[stage] train (Python API)")
         syncer = start_artifact_syncer(rp, mode, trainer_logged)
         trainer_logged = train_via_api(env, rp.log, mode)
