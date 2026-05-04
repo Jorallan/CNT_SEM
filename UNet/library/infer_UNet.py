@@ -16,7 +16,8 @@ if VENDOR_DIR.is_dir():
 DEFAULT_CONFIG_PATH = THIS_DIR / "config.json"
 DEFAULT_RUN_ROOT = ROOT_DIR / "UNet" / "library" / "runs"
 DEFAULT_INPUT_DIR = "Datasets/raw/sem/corrected_2"
-DEFAULT_OUTPUT_DIR = "Datasets/processed/unet/library/unetpp_lines"
+DEFAULT_OUTPUT_DIR = "Datasets/processed/unet/sem_libunet_pred/2026-04-29_17-54-26"
+DEFAULT_RUN = "UNet/library/runs/2026-04-29_17-54-26_unetplusplus_resnet101"
 CHECKPOINT_PRIORITY = ("best.pt", "last.pt")
 
 import package_helpers as helpers
@@ -38,7 +39,7 @@ def parse_args():
     )
     parser.add_argument(
         "--run",
-        default=None,
+        default=DEFAULT_RUN,
         help="Run folder path or run folder name under UNet/library/runs. Defaults to the newest valid run.",
     )
     parser.add_argument(

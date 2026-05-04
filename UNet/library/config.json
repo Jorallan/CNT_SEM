@@ -71,7 +71,7 @@
   },
   "inference": {
     "input_dir": "Datasets/raw/sem/corrected_2",
-    "output_dir": "Datasets/processed/unet/library/unetpp_lines",
+    "output_dir": "Datasets/processed/unet/sem_libunet_pred/2026-04-29_17-54-26",
     "tile_size": [
       512,
       512

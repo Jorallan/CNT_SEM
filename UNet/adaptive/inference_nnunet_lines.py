@@ -79,7 +79,7 @@ REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive", "runs")
 REL_NNUNET_RUN_DIR: Optional[str] = "2026-04-29_18-04-43"
 
 # --- Input SEM images you want to predict on (folder with images) ---
-REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "1p66micron", "corrected_ff")
+REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "corrected_1", "corrected")
 #REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem")
 
 # --- Output root for this inference run (will create a timestamped subfolder) ---

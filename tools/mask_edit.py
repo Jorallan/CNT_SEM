@@ -47,9 +47,9 @@ from common_io import REPO_ROOT, imread_any, imwrite_any, to_gray_u8 as common_t
 # =============================================================================
 # USER-EDITABLE SETTINGS
 # =============================================================================
-GRAY_PATH = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-03-04_13-41-44G" / "nnunet_input" / "case00001_0000.png")
-MASK_PATH = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-03-04_13-41-44G" / "preds_vis_mask_255" / "sem_full_00001_mask255.png")
-OUTPUT_MASK_PATH = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-03-04_13-41-44G" / "preds_vis_mask_255" / "case00001_0000.png")
+GRAY_PATH = str(REPO_ROOT / "Datasets" / "processed" / "unet" / "sem_nnUNet_pred" / "nnunet_infer_2026-04-30_15-45-39" / "nnunet_input" / "case00001_0000.png")
+MASK_PATH = str(REPO_ROOT / "Datasets" / "processed" / "unet" / "sem_nnUNet_pred" / "nnunet_infer_2026-04-30_15-45-39" / "preds_vis_mask_255" / "sem_full_00001_mask255.png")
+OUTPUT_MASK_PATH = str(REPO_ROOT / "Datasets" / "processed" / "unet" / "sem_nnUNet_pred" / "nnunet_infer_2026-04-30_15-45-39" / "preds_vis_mask_255" / "case00001_0000.png")
 
 OVERLAY_ALPHA = 0.45
 MASK_COLOR_BGR = (0, 0, 255)

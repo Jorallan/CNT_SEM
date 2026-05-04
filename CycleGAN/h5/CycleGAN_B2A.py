@@ -29,20 +29,9 @@ if SCRIPT_DIR not in sys.path:
 # -------------------------------------------------------------------------
 # HARD-CODE YOUR PATHS HERE
 # -------------------------------------------------------------------------
-MASK_DIR = os.path.join(
-    CNT_SEM_ROOT,
-    "Datasets", "raw", "masks", "unet_orientation_7", "merge_full"
-)
-
-OUT_DIR = os.path.join(
-    CNT_SEM_ROOT,
-    "Datasets", "processed", "cyclegan", "Synthetic SEM", "h5_test"
-)
-
-MODEL_PATH = os.path.join(
-    CYCLEGAN_ROOT, "Models", "2026-03-06_13-59-26", "final.weights.h5"
-)
-
+MASK_DIR  = r"C:\Repos\CNT_SEM\Datasets\raw\nn_UNet\set2\masks"
+OUT_DIR   = r"C:\Repos\CNT_SEM\Datasets\raw\nn_UNet\set2\2026-04-30_15-44-43"
+MODEL_PATH = r"C:\Repos\CNT_SEM\CycleGAN\Models\2026-04-30_15-44-43\final.weights.h5"
 
 def _select_infer_fn(model_path: str):
     lp = model_path.lower()

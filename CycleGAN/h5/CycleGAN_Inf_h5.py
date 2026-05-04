@@ -276,15 +276,10 @@ def cyclegan_infer_folder(
             except Exception:
                 pass
 
-    input_images = HelperFunctions.load_and_preprocess_images(files, normalization_range=(-1, 1))
-
     if isinstance(files, (list, tuple)):
         file_names = list(files)
     else:
         file_names = HelperFunctions.get_image_file_paths_from_directory(files)
-
-    if input_images.shape[0] != len(file_names):
-        raise RuntimeError("Mismatch between loaded images and file names.")
 
     in_shape = generator_model.inputs[0].shape
     if in_shape[1] is None or in_shape[2] is None:
@@ -315,8 +310,8 @@ def cyclegan_infer_folder(
         dev_ctx = _DummyCtx()
 
     with dev_ctx:
-        for idx in range(input_images.shape[0]):
-            inp = input_images[idx]
+        for idx, fname in enumerate(file_names):
+            inp = HelperFunctions.load_and_preprocess_images(fname, normalization_range=(-1, 1))[0]
 
             if "a" in source_domain.lower() and invert_images:
                 inp = -inp
