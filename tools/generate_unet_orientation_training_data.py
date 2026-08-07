@@ -1,41 +1,37 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 """
-generate_unet_orientation_training_data_min.py
+generate_unet_orientation_training_data.py
 
-Compact generator with:
-- Uniform fill (tile inverse-coverage starts + optional DT hole-fill)
-- Stack limiting with relaxation
-- 6 orientation bins -> per-branch masks + merged masks (full, color, lines)
-- Subpixel polyline drawing (OpenCV shift bits)
-- Curvature mixture: common mild curvature + rare loopy (near-circles)
-- Loopy termination: stop after ~1 turn OR self-proximity (avoid repeated overdraw)
-- JSON stats: full + per-branch sidecars
+Synthetic CNT bundle mask generator.
 
-Endpoint rule:
-- Each CNT endpoint must be on the reachable "edge band" OR touching existing CNTs.
-- Since paths are constrained by `margin`, "edge" is defined as within (margin + END_EDGE_PX).
-- When there is no existing CNTs yet, starts are sampled on the edge band.
+Each image is built by depositing bundles until a target coverage is reached.
+A bundle is a correlated-curvature (Ornstein-Uhlenbeck) random walk rendered as
+a sub-pixel anti-aliased polyline, with width and curvature drawn from
+distributions fitted to a manual annotation.
+
+Outputs per image:
+  merge_full/        full-width bundle mask   (the CycleGAN's input)
+  merge_lines/       1 px centreline mask     (the nnU-Net's AXIS target)
+  merge_full_color/  instance map, one colour per bundle
+  branch_1..6/       per-orientation-bin masks, split by LOCAL tangent
+  instances/         per-instance centrelines + widths, in the same schema as
+                     the FiberAnnotator annotation, so tools/cnt_geom_stats.py
+                     can measure synthetic and real with one code path
+
+Presets:
+  fov_1p66   calibrated against the manual annotation of that field of view --
+             width, curvature, the width->curvature coupling, coverage, stacking
+             and free-end rate are all measured, not guessed. See
+             tools/CALIBRATION_1p66.md.
+  legacy_0   the historical default; reproduces Datasets/raw/masks/1p66micron
+             and unet_orientation_7.
 
 Usage:
-  python tools/generate_unet_orientation_training_data.py
-  python tools/generate_unet_orientation_training_data.py --preset fov_1p66
-  python tools/generate_unet_orientation_training_data.py --preset current
-  python tools/generate_unet_orientation_training_data.py --preset legacy_0
-  python tools/generate_unet_orientation_training_data.py --preset legacy_2
+  python tools/generate_unet_orientation_training_data.py --preset fov_1p66 \
+      --output 1p66micron_cal --n 60 --seed 2026
 
-Preset guide:
-  - fov_1p66 is the calibrated 1.66 um preset. Its width distribution, curvature
-    magnitude, width->curvature coupling, coverage, stacking and free-end rate
-    were all fit to the manual FiberAnnotator annotation of that field of view.
-    Verify any change with:
-      python tools/cnt_geom_stats.py --syn Datasets/raw/masks/<out>
-  - legacy_0 is the historical default: it corresponds to the dataset previously
-    used by the downstream UNet/CycleGAN paths. Full-resolution, non-loopy,
-    allows more stacking, and targets denser coverage than current.
-  - current is full-resolution with endpoint enforcement, edge seeding, zoomed
-    length scaling, narrower CNT widths, lower stacking, and occasional loopy CNTs.
-  - legacy_2 is a small 256x256/debug-style preset with shorter CNTs and stronger
-    curvature. It is useful for quick checks, not full-size training generation.
+Verify any parameter change against the ground truth with:
+  python tools/cnt_geom_stats.py --syn Datasets/raw/masks/<output>
 """
 import argparse
 import os, json
@@ -152,42 +148,21 @@ MERGE_FULL_DIR=os.path.join(ORIENT_ROOT,"merge_full")
 MERGE_FULL_COLOR_DIR=os.path.join(ORIENT_ROOT,"merge_full_color")
 MERGE_LINES_DIR=os.path.join(ORIENT_ROOT,"merge_lines")
 BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCHES+1)]
-STATS_DIR=os.path.join(ORIENT_ROOT,"stats")
 INSTANCES_DIR=os.path.join(ORIENT_ROOT,"instances")
 
 def set_orient_root(path):
-    global ORIENT_ROOT, MERGE_FULL_DIR, MERGE_FULL_COLOR_DIR, MERGE_LINES_DIR, BRANCH_DIRS, STATS_DIR, INSTANCES_DIR
+    global ORIENT_ROOT, MERGE_FULL_DIR, MERGE_FULL_COLOR_DIR, MERGE_LINES_DIR, BRANCH_DIRS, INSTANCES_DIR
     ORIENT_ROOT=str(path)
     MERGE_FULL_DIR=os.path.join(ORIENT_ROOT,"merge_full")
     MERGE_FULL_COLOR_DIR=os.path.join(ORIENT_ROOT,"merge_full_color")
     MERGE_LINES_DIR=os.path.join(ORIENT_ROOT,"merge_lines")
     BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCHES+1)]
-    STATS_DIR=os.path.join(ORIENT_ROOT,"stats")
     INSTANCES_DIR=os.path.join(ORIENT_ROOT,"instances")
 
 # Presets differ in image count/size, output folder, zoom scaling, CNT width/length
 # ranges, curvature, endpoint rules, coverage target, and stacking behavior.
 # Edit a preset's "orient_subdir" to write a new named dataset under Datasets/raw/masks.
 PRESETS={
-    "current":{
-        "N_IMAGES":100, "IMG_SIZE":(1094,1536), "SEED":99,
-        "ZOOM_RANGE":(1.0,4.0), "SCALE_WIDTH_WITH_ZOOM":True, "SCALE_LENGTH_WITH_ZOOM":True,
-        "BASE_LENGTH_RANGE":(1000,2000), "BASE_WIDTH_RANGE":(2.0,3.0),
-        "STEP_PX":2.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":3,
-        "P_LOOPY":0.03,
-        "CURV_STD_STRAIGHT_RANGE":(np.deg2rad(0.05),np.deg2rad(0.35)),
-        "CORR_STEPS_STRAIGHT_RANGE":(120,500),
-        "CURV_STD_LOOPY_RANGE":(np.deg2rad(0.5),np.deg2rad(1.4)),
-        "CORR_STEPS_LOOPY_RANGE":(300,1200),
-        "TARGET_EMPTY_FRACTION":0.70, "MAX_ACCEPTED_BUNDLES":4000, "MAX_PLACEMENT_TRIES":100,
-        "UNIFORMITY_GRID":(32,32), "UNIFORMITY_ALPHA":2.0,
-        "MAX_STACK_PER_PIXEL":3, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
-        "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":True, "SEED_FIRST_FROM_EDGE":True,
-        "WIDTH_MODE":"uniform", "CURV_MODE":"range", "P_FREE_END":0.0,
-        "CURV_STD_MAX_RAD":None, "MAX_NET_TURN_TURNS":None,
-        "HEADING_MODE":"bins", "LIMIT_MAX_STACK":True, "EMIT_ANNOTATION_FRAGMENTS":False,
-        "orient_subdir":"unet_orientation_5",
-    },
     "legacy_0":{
         "N_IMAGES":50, "IMG_SIZE":(1094,1536), "SEED":123,
         "ZOOM_RANGE":(0.5,3.0), "SCALE_WIDTH_WITH_ZOOM":True, "SCALE_LENGTH_WITH_ZOOM":False,
@@ -249,23 +224,6 @@ PRESETS={
         "ENFORCE_ENDPOINT_RULE":True, "P_FREE_END":0.10, "SEED_FIRST_FROM_EDGE":True,
         "orient_subdir":"1p66micron_cal",
     },
-    "legacy_2":{
-        "N_IMAGES":5, "IMG_SIZE":(256,256), "SEED":123,
-        "ZOOM_RANGE":(0.5,3.0), "SCALE_WIDTH_WITH_ZOOM":True, "SCALE_LENGTH_WITH_ZOOM":False,
-        "BASE_LENGTH_RANGE":(250,500), "BASE_WIDTH_RANGE":(0.5,1.5),
-        "STEP_PX":4.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":2.0,
-        "P_LOOPY":0.0,
-        "CURV_STD_STRAIGHT_RANGE":(np.deg2rad(0.3),np.deg2rad(0.9)),
-        "CORR_STEPS_STRAIGHT_RANGE":(30,90),
-        "TARGET_EMPTY_FRACTION":0.70, "MAX_ACCEPTED_BUNDLES":6000, "MAX_PLACEMENT_TRIES":120,
-        "UNIFORMITY_GRID":(16,16), "UNIFORMITY_ALPHA":3.0,
-        "MAX_STACK_PER_PIXEL":6, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
-        "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":False, "SEED_FIRST_FROM_EDGE":False,
-        "WIDTH_MODE":"uniform", "CURV_MODE":"range", "P_FREE_END":0.0,
-        "CURV_STD_MAX_RAD":None, "MAX_NET_TURN_TURNS":None,
-        "HEADING_MODE":"bins", "LIMIT_MAX_STACK":True, "EMIT_ANNOTATION_FRAGMENTS":False,
-        "orient_subdir":"unet_orientation_2",
-    },
 }
 
 ACTIVE_PRESET="legacy_0"
@@ -284,59 +242,11 @@ apply_preset(ACTIVE_PRESET)
 
 # ============================= UTILS ========================================
 def ensure_dirs():
-    for d in [ORIENT_ROOT,MERGE_FULL_DIR,MERGE_FULL_COLOR_DIR,MERGE_LINES_DIR,STATS_DIR,INSTANCES_DIR,*BRANCH_DIRS]:
+    for d in [ORIENT_ROOT,MERGE_FULL_DIR,MERGE_FULL_COLOR_DIR,MERGE_LINES_DIR,INSTANCES_DIR,*BRANCH_DIRS]:
         os.makedirs(d, exist_ok=True)
 
 def jwrite(path,obj):
     with open(path,"w",encoding="utf-8") as f: json.dump(obj,f,indent=2)
-
-def hist(x,bins=50,r=None):
-    x=np.asarray(x,np.float32)
-    if x.size==0:
-        return {"count":0,"bins":int(bins),"range":None if r is None else [float(r[0]),float(r[1])],
-                "bin_edges":[],"hist":[],"summary":{"min":None,"max":None,"mean":None,"std":None}}
-    h,e=np.histogram(x,bins=bins,range=r)
-    return {"count":int(x.size),"bins":int(bins),"range":None if r is None else [float(r[0]),float(r[1])],
-            "bin_edges":e.astype(np.float32).tolist(),"hist":h.astype(np.int32).tolist(),
-            "summary":{"min":float(x.min()),"max":float(x.max()),"mean":float(x.mean()),"std":float(x.std())}}
-
-def arc_len(pts):
-    pts=np.asarray(pts,np.float32)
-    if pts.shape[0]<2: return 0.0
-    d=pts[1:]-pts[:-1]; return float(np.sqrt((d*d).sum(1)).sum())
-
-def end_to_end(pts):
-    pts=np.asarray(pts,np.float32)
-    if pts.shape[0]<2: return 0.0
-    v=pts[-1]-pts[0]; return float(np.sqrt((v*v).sum()))
-
-def mean_angle(pts):
-    pts=np.asarray(pts,np.float32)
-    if pts.shape[0]<2: return 0.0
-    dx=float(pts[-1,0]-pts[0,0]); dy=float(pts[-1,1]-pts[0,1])
-    a=float(np.arctan2(dy,dx))
-    if a> np.pi/2: a-=np.pi
-    if a<-np.pi/2: a+=np.pi
-    return a
-
-def angle_diff_abs(a,b):
-    d=np.abs(a-b); d=np.minimum(d,np.pi-d); return np.minimum(d,np.pi/2.0)
-
-def cc_count(mask_bool):
-    m=(mask_bool.astype(np.uint8)*255)
-    if m.max()==0: return 0
-    n,_=cv2.connectedComponents(m,connectivity=8)
-    return int(max(0,n-1))
-
-def tangent_angle_map(mask_u8):
-    if mask_u8 is None or mask_u8.size==0: return None,None
-    m=(mask_u8>0).astype(np.uint8)*255
-    m=cv2.GaussianBlur(m,(5,5),0)
-    gx=cv2.Sobel(m,cv2.CV_32F,1,0,ksize=3); gy=cv2.Sobel(m,cv2.CV_32F,0,1,ksize=3)
-    mag=cv2.magnitude(gx,gy); valid=mag>1.0
-    ang=cv2.phase(gx,gy,angleInDegrees=False)+np.pi/2
-    ang=((ang+np.pi/2)%np.pi)-np.pi/2
-    return ang.astype(np.float32), valid
 
 def zoom_geom():
     z=np.random.uniform(*ZOOM_RANGE)
@@ -853,86 +763,6 @@ def draw_one(idx,H,W):
                       "centerline_xy":np.round(r["axis"],3).tolist()}
                      for n,r in enumerate(export)],
     })
-
-    # ===================== STATS ============================================
-    covered=(cov>0) if COVERAGE_FROM_FULL_WIDTH else (lines>0)
-    overlap=(cov>1)
-
-    tan=[None]*NUM_BRANCHES; val=[None]*NUM_BRANCHES
-    for k in range(NUM_BRANCHES):
-        tan[k],val[k]=tangent_angle_map(bm[k])
-
-    contact_all=[]; contact_by=[[] for _ in range(NUM_BRANCHES)]
-    for i in range(NUM_BRANCHES):
-        for j in range(i+1,NUM_BRANCHES):
-            ov=(bm[i]>0)&(bm[j]>0)
-            if not np.any(ov) or tan[i] is None or tan[j] is None: continue
-            valid=ov & val[i] & val[j]
-            if not np.any(valid): continue
-            d=angle_diff_abs(tan[i][valid], tan[j][valid])
-            if d.size>200000: d=d[np.random.choice(d.size,200000,replace=False)]
-            d=d.astype(np.float32).tolist()
-            contact_all.extend(d); contact_by[i].extend(d); contact_by[j].extend(d)
-
-    arc_all=[]; ang_all=[]; wid_all=[]; tor_all=[]
-    arc_b=[[] for _ in range(NUM_BRANCHES)]
-    ang_b=[[] for _ in range(NUM_BRANCHES)]
-    wid_b=[[] for _ in range(NUM_BRANCHES)]
-    tor_b=[[] for _ in range(NUM_BRANCHES)]
-    for r in recs:
-        b=int(r["branch"]); axis=r["axis"]; wid=float(r["width"])
-        a=arc_len(axis); e=end_to_end(axis); t=float(a/(e+1e-9)); ang=mean_angle(axis)
-        arc_all.append(a); ang_all.append(ang); wid_all.append(wid); tor_all.append(t)
-        arc_b[b].append(a); ang_b[b].append(ang); wid_b[b].append(wid); tor_b[b].append(t)
-
-    branch_pix=[int((bm[k]>0).sum()) for k in range(NUM_BRANCHES)]
-    overlap_pix=int(overlap.sum()); covered_pix=int(covered.sum())
-    overlap_proxy={"overlap_pixels":overlap_pix,"covered_pixels":covered_pix,
-                   "overlap_fraction_of_covered":float(overlap_pix/(covered_pix+1e-9)),
-                   "sum_excess_coverage":int(np.maximum(cov.astype(np.int32)-1,0).sum()),
-                   "max_coverage":int(cov.max()) if cov.size else 0}
-
-    full_stats={
-        "id":base,"image_size_hw":[int(H),int(W)],
-        "total_filaments":int(len(recs)),"total_pixels":int((full>0).sum()),
-        "arc_length_distribution":hist(arc_all,60),
-        "angle_distribution":hist(ang_all,36,[-np.pi/2,np.pi/2]),
-        "mean_width_distribution":hist(wid_all,30),
-        "tortuosity_distribution":hist(tor_all,50),
-        "contact_angle_distribution":hist(contact_all,36,[0.0,np.pi/2]),
-        "overlap_proxy":overlap_proxy,
-        "unique_contacts":cc_count(overlap),
-        "coverage":{"covered_fraction":float(covered.mean()),"empty_fraction":float(1.0-covered.mean())},
-        "preset":ACTIVE_PRESET,
-        "rendering":{"subpixel_shift_bits":int(SHIFT_BITS),"step_px":float(STEP_PX),"line_type":"LINE_AA"},
-        "curvature_mixture":{"p_loopy":float(P_LOOPY),"stop_after_turns":float(LOOPY_STOP_AFTER_TURNS),
-                            "self_dist_px":float(LOOPY_SELF_DIST_PX)},
-        "endpoint_rule":{"enabled":bool(ENFORCE_ENDPOINT_RULE),
-                         "edge_band_px":int(margin+END_EDGE_PX),"touch_extra_px":int(END_TOUCH_EXTRA_PX)}
-    }
-
-    branches=[]
-    for k in range(NUM_BRANCHES):
-        ovk=int(((bm[k]>0)&overlap).sum())
-        branches.append({
-            "id":base,"branch_index":int(k+1),
-            "total_filaments":int(len(arc_b[k])),
-            "total_pixels":int(branch_pix[k]),
-            "arc_length_distribution":hist(arc_b[k],60),
-            "angle_distribution":hist(ang_b[k],36,[-np.pi/2,np.pi/2]),
-            "mean_width_distribution":hist(wid_b[k],30),
-            "tortuosity_distribution":hist(tor_b[k],50),
-            "contact_angle_distribution":hist(contact_by[k],36,[0.0,np.pi/2]),
-            "overlap_proxy":{"overlap_pixels_branch_participates":int(ovk),
-                             "branch_pixels":int(branch_pix[k]),
-                             "overlap_fraction_of_branch":float(ovk/(branch_pix[k]+1e-9))},
-            "unique_contacts":cc_count((bm[k]>0)&overlap),
-        })
-
-    jwrite(os.path.join(STATS_DIR, f"{base}_stats.json"), {"full":full_stats,"branches":branches})
-    for k in range(NUM_BRANCHES):
-        jwrite(os.path.join(BRANCH_DIRS[k], f"{base}_branch_{k+1}.json"), branches[k])
-    jwrite(os.path.join(MERGE_FULL_DIR, f"{base}_merge.json"), full_stats)
 
 # ================================ RUN =======================================
 def parse_args():
