@@ -1,14 +1,23 @@
 """
-Hard-coded B → A inference (masks → SEM) with automatic loader selection:
+B → A inference (masks → synthetic SEM) with automatic loader selection:
 
 - .keras          -> CycleGAN_Inf_keras.py
 - .weights.h5/.h5 -> CycleGAN_Inf_h5.py
 
-All three scripts live in:
-  C:\\Repos\\CNT_SEM\\CycleGAN\\h5
+Run from the CNT_SEM repo root, e.g.
+
+    python CycleGAN/h5/CycleGAN_B2A.py \\
+        --mask-dir  Datasets/raw/masks/1p66micron_cal/merge_full \\
+        --out-dir   Datasets/nn_UNet_training/1p66_cal/sem \\
+        --model     CycleGAN/Models/<run>/final.weights.h5
+
+Paths may be absolute or relative to the repo root. With no --model, the
+newest checkpoint under CycleGAN/Models is used.
 """
 
+import argparse
 import os
+import re
 import sys
 import glob
 import cv2
@@ -27,11 +36,58 @@ if SCRIPT_DIR not in sys.path:
 
 
 # -------------------------------------------------------------------------
-# HARD-CODE YOUR PATHS HERE
+# Defaults (repo-relative; override on the command line)
 # -------------------------------------------------------------------------
-MASK_DIR  = r"C:\Repos\CNT_SEM\Datasets\raw\nn_UNet\set2\masks"
-OUT_DIR   = r"C:\Repos\CNT_SEM\Datasets\raw\nn_UNet\set2\2026-04-30_15-44-43"
-MODEL_PATH = r"C:\Repos\CNT_SEM\CycleGAN\Models\2026-04-30_15-44-43\final.weights.h5"
+MASK_DIR = os.path.join("Datasets", "raw", "masks", "1p66micron_cal", "merge_full")
+OUT_DIR = os.path.join("Datasets", "nn_UNet_training", "1p66_cal", "sem")
+MODEL_PATH = None  # None -> newest checkpoint under CycleGAN/Models
+
+
+def _abs_from_root(p: str) -> str:
+    return p if os.path.isabs(p) else os.path.join(CNT_SEM_ROOT, p)
+
+
+def _best_ckpt_in_run(run: str):
+    """Lowest-scoring TopKCheckpoint file in a run, or None.
+
+    TopKCheckpoint names files ckpt_epoch-NNNN_ckptscore-X.XXXXXX.weights.h5,
+    where the score is KID + 0.5 * spectral distance and LOWER IS BETTER. The
+    last epoch is often not the best one -- in run 2026-08-07_12-46-33 the
+    score bottomed at 0.126 around epoch 107 and was back up at ~0.19 by 115 --
+    so defaulting to final.weights.h5 would ship a measurably worse generator.
+    """
+    best, best_score = None, float("inf")
+    for p in glob.glob(os.path.join(run, "ckpt_epoch-*_ckptscore-*.weights.h5")):
+        m = re.search(r"ckptscore-([0-9.]+)\.weights\.h5$", os.path.basename(p))
+        if not m:
+            continue
+        try:
+            score = float(m.group(1))
+        except ValueError:
+            continue
+        if score < best_score:
+            best, best_score = p, score
+    return best, best_score
+
+
+def _newest_model() -> str:
+    runs = sorted(
+        d for d in glob.glob(os.path.join(CYCLEGAN_ROOT, "Models", "*"))
+        if os.path.isdir(d)
+    )
+    for run in reversed(runs):
+        best, score = _best_ckpt_in_run(run)
+        if best:
+            print(f"[model] best top-k checkpoint (ckpt_score={score:.6f}): {os.path.basename(best)}")
+            return best
+        for name in ("final.weights.h5", "model.weights.h5", "latest.weights.h5"):
+            cand = os.path.join(run, name)
+            if os.path.isfile(cand):
+                print(f"[model] no top-k checkpoints; falling back to {name}")
+                return cand
+    raise FileNotFoundError(
+        f"No CycleGAN checkpoint found under {os.path.join(CYCLEGAN_ROOT, 'Models')}"
+    )
 
 def _select_infer_fn(model_path: str):
     lp = model_path.lower()
@@ -236,28 +292,61 @@ def postproc_and_overlays(mask_dir: str, out_dir: str):
     print("Overlays saved to:", overlay_dir)
 
 
+def parse_args():
+    ap = argparse.ArgumentParser(
+        description="CycleGAN B->A inference: binary masks -> synthetic SEM.")
+    ap.add_argument("--mask-dir", default=MASK_DIR,
+                    help="Folder of binary mask images (repo-relative or absolute)")
+    ap.add_argument("--out-dir", default=OUT_DIR,
+                    help="Output folder for the generated SEM images")
+    ap.add_argument("--model", default=MODEL_PATH,
+                    help="Checkpoint (.weights.h5/.h5/.keras). Default: newest under CycleGAN/Models")
+    ap.add_argument("--min-overlap", type=float, default=0.0,
+                    help="Tile overlap fraction during inference. Default 0: the "
+                         "1024x1536 masks are exactly 2x3 tiles of 512, so there is "
+                         "nothing to blend. At 0.5 every interior pixel was the "
+                         "Hanning-weighted mean of 4 independently generated tiles, "
+                         "which low-passes exactly the texture nnU-Net needs.")
+    ap.add_argument("--cpu", action="store_true", help="Force CPU inference")
+    ap.add_argument("--no-postproc", action="store_true",
+                    help="Skip the background wash / overlay pass")
+    return ap.parse_args()
+
+
 def main():
-    print("MASK_DIR   :", MASK_DIR)
-    print("OUT_DIR    :", OUT_DIR)
-    print("MODEL_PATH :", MODEL_PATH)
+    args = parse_args()
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    write_readme_with_model_config(OUT_DIR, MODEL_PATH)
+    mask_dir = _abs_from_root(args.mask_dir)
+    out_dir = _abs_from_root(args.out_dir)
+    model_path = _abs_from_root(args.model) if args.model else _newest_model()
 
-    infer_fn = _select_infer_fn(MODEL_PATH)
+    if not os.path.isdir(mask_dir):
+        raise FileNotFoundError(f"MASK_DIR does not exist: {mask_dir}")
+    if not os.path.isfile(model_path):
+        raise FileNotFoundError(f"MODEL_PATH does not exist: {model_path}")
+
+    print("MASK_DIR   :", mask_dir)
+    print("OUT_DIR    :", out_dir)
+    print("MODEL_PATH :", model_path)
+
+    os.makedirs(out_dir, exist_ok=True)
+    write_readme_with_model_config(out_dir, model_path)
+
+    infer_fn = _select_infer_fn(model_path)
 
     infer_fn(
-        files=MASK_DIR,
-        output_directory=OUT_DIR,
+        files=mask_dir,
+        output_directory=out_dir,
         source_domain="B",      # B → A
-        model_path=MODEL_PATH,
+        model_path=model_path,
         tile_images=True,
-        min_overlap=0.50,
-        use_gpu=True,
+        min_overlap=float(args.min_overlap),
+        use_gpu=not args.cpu,
         invert_images=False,
     )
 
-    postproc_and_overlays(MASK_DIR, OUT_DIR)
+    if not args.no_postproc:
+        postproc_and_overlays(mask_dir, out_dir)
     print("DONE.")
 
 

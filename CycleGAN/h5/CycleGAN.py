@@ -16,6 +16,10 @@ import HelperFunctions
 REALISM_SCORE_NUM_IMG = 20
 REALISM_SCORE_EVERY = 1
 REALISM_KID_SUBSETS = 10
+# Samples per KID subset. Must not be confused with REALISM_KID_SUBSETS above:
+# `subsets` is how many subsets are drawn, `subset_size` is how many samples
+# each one contains. KID is a noisy MMD estimate below ~50 samples.
+REALISM_KID_MAX_SUBSET_SIZE = 100
 REALISM_TILE = 256
 REALISM_STRIDE = 128
 
@@ -143,6 +147,21 @@ class CycleGAN:
         # Training
         self.batch_size = 1
         self.epochs = 50
+        # Steps-per-epoch limiter. Previously the `run:` config section was
+        # entirely inert: `use_limiter` appeared nowhere in the codebase and
+        # DataLoader.max_steps was never set by any caller. Without it,
+        # steps/epoch = max(len(trainA), len(trainB)), which now that the
+        # 100-sample DataLoader cap is gone would be ~340 instead of 100.
+        self.use_limiter = True
+        self.num_simulated_masks = 100
+        # Gaussian instance noise on disc_b inputs (domain B is binary; see the
+        # note at the disc_forward_split call site). 0.0 = off, 0.05-0.15 typical.
+        self.disc_b_instance_noise = 0.0
+        # Skip instance norm after spectral-normalised convs (they cancel).
+        self.sn_skip_norm = True
+        # DiffAugment policy, applied to BOTH D(real)/D(fake) and the
+        # generator's adversarial path. "" disables it.
+        self.diffaug_policy = ""
         self.learning_rate = 5e-5              # kept for backward compat (used if lr_gen/lr_disc not set)
         self.lr_gen = None                     # if None -> use learning_rate
         self.lr_disc = None                    # if None -> use learning_rate
@@ -362,6 +381,9 @@ class CycleGAN:
             "use_spectral_norm": bool(self.use_spectral_norm),
             "use_structural_loss": bool(self.use_structural_loss),
             "lambda_struct_b2a": float(self.lambda_struct_b2a),
+            "disc_b_instance_noise": float(self.disc_b_instance_noise),
+            "sn_skip_norm": bool(self.sn_skip_norm),
+            "diffaug_policy": str(self.diffaug_policy),
             "structural_loss_type": str(self.structural_loss_type),
             "structural_blur_sigma": float(self.structural_blur_sigma),
             "use_linear_decay": bool(self.use_linear_decay),
@@ -459,6 +481,16 @@ class CycleGAN:
     # LR schedule
     # -------------------------
     def linear_decay(self, epoch, current_lr):
+        """Kept for reference/compat. See LinearLRDecay for the live schedule.
+
+        This was previously handed to keras.callbacks.LearningRateScheduler,
+        which writes to `model.optimizer` -- but CycleGanModel.compile() calls
+        super().compile() with no optimizer, so Keras installed a default
+        rmsprop that nothing trains with. The four real Adam optimizers were
+        never touched, and lr_gen was bit-identical at epoch 0 and epoch 199
+        across a full 200-epoch run. It also multiplied the ALREADY-decayed LR
+        each epoch, making the schedule geometric rather than linear.
+        """
         if epoch < self.decay_epoch:
             return current_lr
         power = 1
@@ -578,6 +610,8 @@ class CycleGAN:
             multiscale_weight=self.multiscale_weight,
             use_structural_loss=self.use_structural_loss,
             lambda_struct_b2a=self.lambda_struct_b2a,
+            disc_b_instance_noise=self.disc_b_instance_noise,
+            diffaug_policy=self.diffaug_policy,
         )
 
         model.compile(
@@ -619,6 +653,9 @@ class CycleGAN:
             self.train_a = self.load_images(self.train_a, scale_for_binary_crossentropy=False, invert=self.invert_images)
             self.train_b = self.load_images(self.train_b, scale_for_binary_crossentropy=self.use_binary_crossentropy)
 
+        # max_a/max_b default to 100 and were never passed, so random.sample()
+        # permanently discarded 260 of the 360 mask tiles at construction and
+        # froze the surviving 100 for the whole run. Use everything.
         self.data = DataLoader(
             self.train_a,
             self.train_b,
@@ -626,7 +663,13 @@ class CycleGAN:
             use_dataloader=self.use_data_loader,
             scale_for_binary_crossentropy=self.use_binary_crossentropy,
             invert_images=self.invert_images,
+            max_a=None,
+            max_b=None,
+            max_steps=(int(self.num_simulated_masks) // max(1, int(self.batch_size))
+                       if self.use_limiter and self.num_simulated_masks else None),
         )
+        print(f"[CycleGAN] trainA={len(self.train_a)} trainB={len(self.train_b)} "
+              f"steps/epoch={len(self.data)} (limiter={'on' if self.use_limiter else 'off'})")
 
         if self.model is None:
             self.model = self.create_model()
@@ -654,7 +697,7 @@ class CycleGAN:
             callbacks_list.append(GeneratorEarlyStopping(patience=int(patience)))
 
         if self.use_linear_decay:
-            callbacks_list.append(keras.callbacks.LearningRateScheduler(self.linear_decay))
+            callbacks_list.append(LinearLRDecay(self.decay_epoch, self.epochs))
 
         self.model.fit(
             self.data,
@@ -834,7 +877,13 @@ class CycleGAN:
         conv = keras.layers.Conv2D(filters, kernel_size, strides=strides, kernel_initializer=self.kernel_init, padding=padding, use_bias=use_bias)
         conv = maybe_spectral_norm(conv, use_sn)
         x = conv(x)
-        x = keras.layers.GroupNormalization(axis=3, groups=-1, center=True, gamma_initializer=self.gamma_init, epsilon=1e-5)(x, training=True)
+        # Instance norm directly after a spectral-normalised conv rescales the
+        # activations by a learned/data-dependent factor and destroys the
+        # Lipschitz bound SN just imposed -- the two cancel. SN-GAN and BigGAN
+        # discriminators use no normalisation for exactly this reason. Skip it
+        # whenever SN is active so "hinge + spectral norm" actually means that.
+        if not (use_sn and self.sn_skip_norm):
+            x = keras.layers.GroupNormalization(axis=3, groups=-1, center=True, gamma_initializer=self.gamma_init, epsilon=1e-5)(x, training=True)
         if activation:
             x = activation(x)
         return x
@@ -1090,6 +1139,8 @@ class CycleGanModel(keras.Model):
         multiscale_weight=0.5,
         use_structural_loss=False,
         lambda_struct_b2a=0.0,
+        disc_b_instance_noise=0.0,
+        diffaug_policy="",
         **kwargs,
     ):
         super(CycleGanModel, self).__init__(**kwargs)
@@ -1123,6 +1174,8 @@ class CycleGanModel(keras.Model):
 
         self.use_structural_loss = bool(use_structural_loss)
         self.lambda_struct_b2a = float(lambda_struct_b2a)
+        self.disc_b_instance_noise = float(disc_b_instance_noise)
+        self.diffaug_policy = str(diffaug_policy or "")
 
         self.gen_a_optimizer = None
         self.gen_b_optimizer = None
@@ -1237,9 +1290,44 @@ class CycleGanModel(keras.Model):
         self._step += 1
 
         # Helper: do ONE discriminator forward for real+fake then split
-        def disc_forward_split(disc, real, fake):
+        def diff_augment(x):
+            """DiffAugment (Zhao et al. 2020): brightness / contrast / translation.
+
+            Applied to BOTH D(real) and D(fake), and differentiably so the
+            generator's adversarial path sees the same transform. With a real
+            SEM domain of ~100 tiles this is the standard remedy for a
+            discriminator that memorises its training set.
+            """
+            policy = str(self.diffaug_policy or "")
+            if not policy:
+                return x
+            # "color" is DiffAugment's shorthand for brightness + contrast
+            if "color" in policy:
+                policy = policy + ",brightness,contrast"
+            if "brightness" in policy:
+                x = x + (torch.rand(x.size(0), 1, 1, 1, device=x.device, dtype=x.dtype) - 0.5)
+            if "contrast" in policy:
+                mean = x.mean(dim=[1, 2, 3], keepdim=True)
+                f = torch.rand(x.size(0), 1, 1, 1, device=x.device, dtype=x.dtype) + 0.5
+                x = (x - mean) * f + mean
+            if "translation" in policy:
+                # channels-last (N,H,W,C); shift by up to 1/8 of each side
+                n, h, w = x.size(0), x.size(1), x.size(2)
+                sh, sw = int(h * 0.125), int(w * 0.125)
+                if sh > 0 and sw > 0:
+                    ty = torch.randint(-sh, sh + 1, (1,), device=x.device).item()
+                    tx = torch.randint(-sw, sw + 1, (1,), device=x.device).item()
+                    x = torch.roll(x, shifts=(int(ty), int(tx)), dims=(1, 2))
+            return x
+
+        def disc_forward_split(disc, real, fake, sigma=0.0):
             # real: (N,H,W,C), fake: (N,H,W,C)
             x = torch.cat([real, fake], dim=0)
+            if sigma and sigma > 0.0:
+                # Instance noise, applied identically to real and fake so the
+                # discriminator cannot separate them by the noise itself.
+                x = x + torch.randn_like(x) * float(sigma)
+            x = diff_augment(x)
             y = disc(x, training=True)
             y_real, y_fake = torch.chunk(y, 2, dim=0)
             return y_real, y_fake
@@ -1269,8 +1357,10 @@ class CycleGanModel(keras.Model):
                 same_b = self.gen_a(real_b, training=True)
 
             # adversarial (generators)
-            disc_fake_a = self.disc_a(fake_a, training=True)
-            disc_fake_b = self.disc_b(fake_b, training=True)
+            # DiffAugment must be applied on the generator's path too, with the
+            # same differentiable transform, or D and G see different data.
+            disc_fake_a = self.disc_a(diff_augment(fake_a), training=True)
+            disc_fake_b = self.disc_b(diff_augment(fake_b), training=True)
             adv_loss_a = self.gan_generator_loss_fn(disc_fake_b)  # gen_a wants disc_b(fake_b) high
             adv_loss_b = self.gan_generator_loss_fn(disc_fake_a)  # gen_b wants disc_a(fake_a) high
 
@@ -1373,7 +1463,15 @@ class CycleGanModel(keras.Model):
 
             # ONE forward per discriminator (real+fake), then split
             disc_real_a, disc_fake_a = disc_forward_split(self.disc_a, real_a_in, fake_a_det)
-            disc_real_b, disc_fake_b = disc_forward_split(self.disc_b, real_b_in, fake_b_det)
+            # Domain B is EXACTLY binary, so disc_b can separate real from fake
+            # by asking "is this pixel exactly +/-1", which a tanh generator can
+            # never satisfy. Left alone it saturates completely: measured d_b
+            # 0.945 -> 0.0002 over 200 epochs while g_adv_a rose 0.11 -> 2.04,
+            # i.e. the A->B branch stops carrying gradient information.
+            # Instance noise on the B discriminator's inputs removes that
+            # degenerate cue without touching the architecture.
+            disc_real_b, disc_fake_b = disc_forward_split(
+                self.disc_b, real_b_in, fake_b_det, sigma=self.disc_b_instance_noise)
 
             total_disc_a_loss, disc_a_loss_real, disc_a_loss_fake = self.gan_discriminator_loss_fn(disc_real_a, disc_fake_a)
             total_disc_b_loss, disc_b_loss_real, disc_b_loss_fake = self.gan_discriminator_loss_fn(disc_real_b, disc_fake_b)
@@ -1699,6 +1797,41 @@ class ImagePool:
 # -------------------------
 # Callbacks (your original; kept)
 # -------------------------
+class LinearLRDecay(keras.callbacks.Callback):
+    """Linearly decay all four optimizers from their INITIAL LR to ~0.
+
+    keras.callbacks.LearningRateScheduler cannot be used here: it writes to
+    `model.optimizer`, and CycleGanModel keeps four separate Adams
+    (gen_a/gen_b/disc_a/disc_b) that Keras knows nothing about. Factors are
+    computed from the initial LR captured at train start, so the schedule is
+    linear rather than a compounding product of per-epoch factors.
+    """
+
+    OPT_ATTRS = ("gen_a_optimizer", "gen_b_optimizer", "disc_a_optimizer", "disc_b_optimizer")
+
+    def __init__(self, decay_epoch, total_epochs):
+        super().__init__()
+        self.decay_epoch = int(decay_epoch)
+        self.total_epochs = int(total_epochs)
+        self._initial = {}
+
+    def on_train_begin(self, logs=None):
+        for attr in self.OPT_ATTRS:
+            opt = getattr(self.model, attr, None)
+            if opt is not None:
+                self._initial[attr] = float(keras.ops.convert_to_numpy(opt.learning_rate))
+
+    def on_epoch_begin(self, epoch, logs=None):
+        span = max(1, self.total_epochs - self.decay_epoch)
+        frac = 1.0 if epoch < self.decay_epoch else max(0.0, 1.0 - (epoch - self.decay_epoch) / float(span))
+        for attr, lr0 in self._initial.items():
+            opt = getattr(self.model, attr, None)
+            if opt is not None:
+                opt.learning_rate = lr0 * frac
+        # train_step_torch already logs lr_gen/lr_disc straight off the
+        # optimizers, so the decay now shows up in training_log.csv by itself.
+
+
 class GeneratorEarlyStopping(keras.callbacks.Callback):
     def __init__(self, patience: int = 0):
         super().__init__()
@@ -1961,7 +2094,12 @@ class GANMonitor(keras.callbacks.Callback):
         self._real_tiles_u8_rgb = self._to_uint8_rgb(real_tiles)
         n = int(self._real_tiles_u8_rgb.shape[0])
         # KID needs subset_size <= min(n_real, n_fake).
-        self._kid_subset_size = max(2, min(self.kid_subsets, n))
+        # NOTE: this used to be min(self.kid_subsets, n), which confused KID's
+        # `subsets` (how MANY subsets to draw, 10) with `subset_size` (how many
+        # samples per subset). With 180 real tiles available it estimated MMD
+        # from 10 Inception feature vectors, which is noise -- so the epoch
+        # ranking that drives TopKCheckpoint was close to random.
+        self._kid_subset_size = max(2, min(n, REALISM_KID_MAX_SUBSET_SIZE))
         self._realism_ready = True
         print(f"[GANMonitor] realism eval ready: {n} real tiles "
               f"(subset_size={self._kid_subset_size}, subsets={self.kid_subsets}, "

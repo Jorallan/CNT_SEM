@@ -147,6 +147,14 @@ MAX_TRAIN_TILES = int(getattr(cyc_cfg, "num_simulated_masks", 0))
 # Dataset paths
 # -----------------------------------------------------------
 
+RANDOM_SEED = CFG.get("run", {}).get("seed", None)
+if RANDOM_SEED is not None:
+    # trainA/testA membership is drawn with random.*; without a seed the real
+    # SEM domain differs on every run and two runs are not comparable.
+    random.seed(int(RANDOM_SEED))
+    np.random.seed(int(RANDOM_SEED))
+    print(f"[config] RNG seeded with {int(RANDOM_SEED)}")
+
 RAW_SEM_DIR = os.path.join(REPO_ROOT, paths_cfg["raw_sem"])
 RAW_MASK_DIR = os.path.join(REPO_ROOT, paths_cfg["raw_masks_bw"])
 
@@ -185,11 +193,17 @@ def clear_directory(directory):
 
 
 def ensure_test_set(train_dir, test_dir, k=20):
+    """Move k tiles out of train into test, so test is a genuine hold-out.
 
+    This used to shutil.copy2, which left testA as a 20-of-27 subset of trainA
+    (74% overlap). testA is also the reference set for the KID checkpoint
+    score, so the model was being scored for realism against images it trained
+    on.
+    """
+    clear_directory(test_dir)
     files = list_images(train_dir)
-
     for f in random.sample(files, min(k, len(files))):
-        shutil.copy2(f, os.path.join(test_dir, os.path.basename(f)))
+        shutil.move(f, os.path.join(test_dir, os.path.basename(f)))
 
 
 # -----------------------------------------------------------
@@ -214,7 +228,6 @@ def build_trainA():
     for i, path in enumerate(filenames):
 
         img = np.array(Image.open(path).convert("L"), dtype="float32")[:, :, np.newaxis]
-        img_mean = float(np.mean(img))
         base = os.path.splitext(os.path.basename(path))[0]
 
         tiles = HelperFunctions.tile_image(
@@ -225,9 +238,16 @@ def build_trainA():
             min_overlap=0
         )
 
+        # tile_image min-max stretches each tile to (0,255) by default, so a
+        # tile mean is NOT on the same scale as the mean of the source image.
+        # Comparing the two (the old behaviour) rejected 90 of 117 tiles and
+        # left the real-SEM domain at 27 examples. Reference the tiles instead.
+        tile_means = [float(np.mean(t)) for t in tiles]
+        img_mean = float(np.mean(tile_means)) if tile_means else 0.0
+
         for j, tile in enumerate(tiles):
 
-            t_mean = float(np.mean(tile))
+            t_mean = tile_means[j]
 
             is_fg = (
                 (DARK_BACKGROUND and t_mean >= SEM_FG_RATIO * img_mean) or
@@ -352,6 +372,10 @@ cycle_gan = CycleGAN.CycleGAN(
     use_gpus_no=tuple(USE_GPUS),
     config={
         **cyc_cfg.__dict__,
+        # `use_limiter` / `num_simulated_masks` live under `run:`, not
+        # `cyclegan:`. They used to be read off cyc_cfg and silently resolved
+        # to 0/absent, which made the whole section inert.
+        **CFG.get("run", {}),
         "dataset_root": DATA_ROOT,
         "config_yaml_path": CONFIG_PATH,   # <-- ADDED: enables copying config into Models/<run>/...
         "run_prefix": RUN_PREFIX,          # <-- OPTIONAL: makes run id explicit in saved config
