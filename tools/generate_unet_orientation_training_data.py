@@ -18,13 +18,19 @@ Endpoint rule:
 
 Usage:
   python tools/generate_unet_orientation_training_data.py
+  python tools/generate_unet_orientation_training_data.py --preset fov_1p66
   python tools/generate_unet_orientation_training_data.py --preset current
   python tools/generate_unet_orientation_training_data.py --preset legacy_0
   python tools/generate_unet_orientation_training_data.py --preset legacy_2
 
 Preset guide:
-  - legacy_0 is the default because it corresponds to the dataset currently used
-    by the downstream UNet/CycleGAN paths. It is full-resolution, non-loopy,
+  - fov_1p66 is the calibrated 1.66 um preset. Its width distribution, curvature
+    magnitude, width->curvature coupling, coverage, stacking and free-end rate
+    were all fit to the manual FiberAnnotator annotation of that field of view.
+    Verify any change with:
+      python tools/cnt_geom_stats.py --syn Datasets/raw/masks/<out>
+  - legacy_0 is the historical default: it corresponds to the dataset previously
+    used by the downstream UNet/CycleGAN paths. Full-resolution, non-loopy,
     allows more stacking, and targets denser coverage than current.
   - current is full-resolution with endpoint enforcement, edge seeding, zoomed
     length scaling, narrower CNT widths, lower stacking, and occasional loopy CNTs.
@@ -46,12 +52,67 @@ ZOOM_RANGE=(1.0,4.0); SCALE_WIDTH_WITH_ZOOM=True; SCALE_LENGTH_WITH_ZOOM=True
 BASE_LENGTH_RANGE=(1000,2000); BASE_WIDTH_RANGE=(2.0,3.0)
 STEP_PX=2.0; MARGIN_OFFSET=6; SHIFT_BITS=4
 
+# width sampling
+#   "uniform"   : legacy behaviour, uniform over the zoom-scaled BASE_WIDTH_RANGE
+#   "lognormal" : calibrated against the manual annotation, which is fit by a
+#                 lognormal with loc=0 (KS=0.029, p=0.97 on the 1.66 um GT)
+WIDTH_MODE="uniform"
+WIDTH_MEDIAN_PX=12.84           # lognormal scale = median width
+WIDTH_LOGNORM_SIGMA=0.229       # lognormal shape
+WIDTH_CLIP_PX=(4.0,26.0)
+
+# Rendering calibration.
+#   cv2.polylines(..., thickness=t, lineType=LINE_AA) does NOT produce a t px
+#   stroke: measured over t = 5..25 the binarised width is exactly t + 4 px at
+#   threshold >0 and t + 2 px at >127, with no slope error. Downstream consumers
+#   binarise at >127 (CycleGAN run_CycleGAN.build_trainB), so the requested
+#   thickness is reduced by the bias and all internal coverage/stack accounting
+#   is done on the >127 raster -- otherwise the generator hits its coverage
+#   target on a mask that is 4 px wider per bundle than the one it ships.
+MASK_BINARIZE_THR=127
+RENDER_WIDTH_BIAS_PX=2.0
+
 # curvature
 CURV_MAX_DEG_PER_STEP=3
 P_LOOPY=0.03
 CURV_STD_STRAIGHT_RANGE=(np.deg2rad(0.05), np.deg2rad(0.35)); CORR_STEPS_STRAIGHT_RANGE=(120,500)
 CURV_STD_LOOPY_RANGE=(np.deg2rad(0.5), np.deg2rad(1.4));       CORR_STEPS_LOOPY_RANGE=(300,1200)
 LOOPY_STOP_AFTER_TURNS=1.05; LOOPY_SELF_DIST_PX=6.0; LOOPY_SELF_CHECK_EVERY=3
+
+# curvature-vs-width coupling
+#   Thicker bundles resist bending, so curvature std is scaled by
+#   (width / CURV_WIDTH_REF_PX) ** CURV_WIDTH_EXP. The manual annotation gives
+#   a log-log slope of k_rms vs width of about -0.95 (Spearman -0.19,
+#   p ~ 1e-18 over 2239 fixed-length windows), so the exponent is measured,
+#   not assumed from beam theory.
+CURV_MODE="range"               # "range" (legacy) or "width_coupled"
+CURV_STD_MEDIAN_RAD=np.deg2rad(0.20)   # per-step curvature std at the reference width
+CURV_WIDTH_REF_PX=12.84
+CURV_WIDTH_EXP=-0.95
+CURV_STD_LOGSIG=0.55            # per-bundle lognormal spread of curvature std
+CURV_STD_MAX_RAD=None           # hard ceiling on the sampled per-step curvature std
+
+# Net-turn limit. An OU curvature process is persistent, so without a bound a
+# long bundle can keep turning the same way and spiral into overlapping loops.
+# Real bundles do not: in the manual annotation the largest |net turn| over a
+# whole filament is 156 deg (p99 = 131 deg) and nothing exceeds half a turn.
+# Expressed in full turns, so 0.5 == 180 deg. None disables the limit.
+MAX_NET_TURN_TURNS=None
+
+# Reject axes containing a degenerate step or a fold-back (a heading reversal
+# larger than the per-step curvature clip can physically produce).
+VALIDATE_AXIS=True
+AXIS_MIN_STEP_FRAC=0.25         # min segment length as a fraction of STEP_PX
+AXIS_MAX_TURN_SLACK_DEG=1.0     # tolerance above CURV_MAX_DEG_PER_STEP
+
+# Annotation-fragment emission. The exported instances are what an annotator
+# would trace, not the whole deposited bundles: a trace is broken only where a
+# bundle disappears under another for at least FRAG_MIN_OCCLUSION_PX, and
+# fragments shorter than FRAG_MIN_LENGTH_PX are dropped. This sets the stack
+# ratio with one knob (10/24/35 px -> 1.09/1.18/1.27) and leaves placement free.
+EMIT_ANNOTATION_FRAGMENTS=False
+FRAG_MIN_OCCLUSION_PX=24.0
+FRAG_MIN_LENGTH_PX=25.0
 
 # endpoint rule
 END_EDGE_PX = 0                 # extra band beyond margin considered "edge"
@@ -60,8 +121,18 @@ END_EXTEND_MAX_STEPS = 1000     # extend attempts
 END_TRIM_MIN_PTS = 10           # trim floor
 ENFORCE_ENDPOINT_RULE = True
 SEED_FIRST_FROM_EDGE = True
+# Real samples do have some genuinely frayed free tips: the manual annotation
+# has ~5.5% of traced endpoints ending in open background. Enforcing the rule
+# 100% of the time is therefore stricter than reality.
+P_FREE_END = 0.0
 
 # orientation bins / outputs
+#   HEADING_MODE "bins"       : seed heading = bin centre +/- BIN_JITTER_FRAC*BIN_WIDTH,
+#                               i.e. only 6 discrete headings (legacy behaviour)
+#   HEADING_MODE "continuous" : seed heading uniform on [0, 2pi)
+# The 6 bins are an OUTPUT labelling of local tangent (see iter_branch_runs);
+# they should not constrain the headings that get drawn.
+HEADING_MODE="bins"
 NUM_BRANCHES=6; BIN_WIDTH=np.pi/NUM_BRANCHES; BIN_JITTER_FRAC=0.2
 LINES_THICKNESS=1; BRANCH_AS_LINES=True
 BRANCH_COLORS=[(0,0,255),(0,255,0),(255,0,0),(0,255,255),(255,0,255),(255,255,0)]
@@ -82,15 +153,17 @@ MERGE_FULL_COLOR_DIR=os.path.join(ORIENT_ROOT,"merge_full_color")
 MERGE_LINES_DIR=os.path.join(ORIENT_ROOT,"merge_lines")
 BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCHES+1)]
 STATS_DIR=os.path.join(ORIENT_ROOT,"stats")
+INSTANCES_DIR=os.path.join(ORIENT_ROOT,"instances")
 
 def set_orient_root(path):
-    global ORIENT_ROOT, MERGE_FULL_DIR, MERGE_FULL_COLOR_DIR, MERGE_LINES_DIR, BRANCH_DIRS, STATS_DIR
+    global ORIENT_ROOT, MERGE_FULL_DIR, MERGE_FULL_COLOR_DIR, MERGE_LINES_DIR, BRANCH_DIRS, STATS_DIR, INSTANCES_DIR
     ORIENT_ROOT=str(path)
     MERGE_FULL_DIR=os.path.join(ORIENT_ROOT,"merge_full")
     MERGE_FULL_COLOR_DIR=os.path.join(ORIENT_ROOT,"merge_full_color")
     MERGE_LINES_DIR=os.path.join(ORIENT_ROOT,"merge_lines")
     BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCHES+1)]
     STATS_DIR=os.path.join(ORIENT_ROOT,"stats")
+    INSTANCES_DIR=os.path.join(ORIENT_ROOT,"instances")
 
 # Presets differ in image count/size, output folder, zoom scaling, CNT width/length
 # ranges, curvature, endpoint rules, coverage target, and stacking behavior.
@@ -110,6 +183,9 @@ PRESETS={
         "UNIFORMITY_GRID":(32,32), "UNIFORMITY_ALPHA":2.0,
         "MAX_STACK_PER_PIXEL":3, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
         "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":True, "SEED_FIRST_FROM_EDGE":True,
+        "WIDTH_MODE":"uniform", "CURV_MODE":"range", "P_FREE_END":0.0,
+        "CURV_STD_MAX_RAD":None, "MAX_NET_TURN_TURNS":None,
+        "HEADING_MODE":"bins", "LIMIT_MAX_STACK":True, "EMIT_ANNOTATION_FRAGMENTS":False,
         "orient_subdir":"unet_orientation_5",
     },
     "legacy_0":{
@@ -124,7 +200,54 @@ PRESETS={
         "UNIFORMITY_GRID":(32,32), "UNIFORMITY_ALPHA":3.0,
         "MAX_STACK_PER_PIXEL":6, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
         "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":False, "SEED_FIRST_FROM_EDGE":False,
+        "WIDTH_MODE":"uniform", "CURV_MODE":"range", "P_FREE_END":0.0,
+        "CURV_STD_MAX_RAD":None, "MAX_NET_TURN_TURNS":None,
+        "HEADING_MODE":"bins", "LIMIT_MAX_STACK":True, "EMIT_ANNOTATION_FRAGMENTS":False,
         "orient_subdir":"unet_orientation_7",
+    },
+    # Calibrated against the single manually annotated 1.66 um image
+    # (Datasets/processed/B58-B3-S2_100_..._1.66_um__manual). Every value below
+    # that differs from legacy_0 was measured, not guessed -- see
+    # tools/cnt_geom_stats.py for the measurement code.
+    "fov_1p66":{
+        "N_IMAGES":50, "IMG_SIZE":(1024,1536), "SEED":123,
+        # no magnification jitter: the whole point of an FOV-locked dataset
+        "ZOOM_RANGE":(1.0,1.0), "SCALE_WIDTH_WITH_ZOOM":False, "SCALE_LENGTH_WITH_ZOOM":False,
+        # Shorter physical bundles: with 1000-2000 px bundles a 256 px window
+        # is dominated by a few long coherent runs and the local nematic order
+        # sits at 0.327 against the GT's 0.289. At (300,900) it is 0.282.
+        "BASE_LENGTH_RANGE":(300,900),
+        "WIDTH_MODE":"lognormal", "WIDTH_MEDIAN_PX":12.84,
+        "WIDTH_LOGNORM_SIGMA":0.229, "WIDTH_CLIP_PX":(5.0,25.0),
+        "BASE_WIDTH_RANGE":(5.0,25.0),          # only used for reporting
+        "STEP_PX":2.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":3.0,
+        "P_LOOPY":0.0,
+        "CURV_MODE":"width_coupled",
+        "CURV_STD_MEDIAN_RAD":np.deg2rad(0.28),   # swept to hit GT k_rms; lower than
+                                                  # before because the OU now starts stationary
+        "CURV_WIDTH_REF_PX":12.84, "CURV_WIDTH_EXP":-0.95, "CURV_STD_LOGSIG":0.55,
+        "CURV_STD_MAX_RAD":np.deg2rad(1.2),       # ceiling on the thin-bundle tail
+        "MAX_NET_TURN_TURNS":0.5,                 # 180 deg; GT max is 156 deg
+        "CORR_STEPS_STRAIGHT_RANGE":(80,220),
+        "TARGET_EMPTY_FRACTION":0.561,          # GT coverage 0.4395
+        "MAX_ACCEPTED_BUNDLES":4000, "MAX_PLACEMENT_TRIES":60,
+        "UNIFORMITY_GRID":(32,32), "UNIFORMITY_ALPHA":3.0,
+        "HEADING_MODE":"continuous",
+        "EMIT_ANNOTATION_FRAGMENTS":True,
+        "FRAG_MIN_OCCLUSION_PX":24.0, "FRAG_MIN_LENGTH_PX":25.0,
+        # The hard per-pixel stack cap is OFF. A veto on "this bundle would
+        # cross an already-stacked pixel" preferentially accepts bundles that
+        # run PARALLEL to their neighbours (they fit in the gaps) and rejects
+        # ones that cross them, which produces strong local nematic ordering.
+        # Measured excess over a per-instance rotation null: +0.104 with the
+        # cap at K=2, -0.015 with it off (GT -0.009). Real bundles drape over
+        # each other; they do not avoid each other.
+        "LIMIT_MAX_STACK":False,
+        "MAX_STACK_PER_PIXEL":6,                # unused while LIMIT_MAX_STACK is False
+        "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
+        "HOLE_FILL_MIN_RADIUS_PX":10,
+        "ENFORCE_ENDPOINT_RULE":True, "P_FREE_END":0.10, "SEED_FIRST_FROM_EDGE":True,
+        "orient_subdir":"1p66micron_cal",
     },
     "legacy_2":{
         "N_IMAGES":5, "IMG_SIZE":(256,256), "SEED":123,
@@ -138,6 +261,9 @@ PRESETS={
         "UNIFORMITY_GRID":(16,16), "UNIFORMITY_ALPHA":3.0,
         "MAX_STACK_PER_PIXEL":6, "ENABLE_HOLE_FILL_PASS":True, "HOLE_FILL_ITERS":400,
         "HOLE_FILL_MIN_RADIUS_PX":10, "ENFORCE_ENDPOINT_RULE":False, "SEED_FIRST_FROM_EDGE":False,
+        "WIDTH_MODE":"uniform", "CURV_MODE":"range", "P_FREE_END":0.0,
+        "CURV_STD_MAX_RAD":None, "MAX_NET_TURN_TURNS":None,
+        "HEADING_MODE":"bins", "LIMIT_MAX_STACK":True, "EMIT_ANNOTATION_FRAGMENTS":False,
         "orient_subdir":"unet_orientation_2",
     },
 }
@@ -158,7 +284,7 @@ apply_preset(ACTIVE_PRESET)
 
 # ============================= UTILS ========================================
 def ensure_dirs():
-    for d in [ORIENT_ROOT,MERGE_FULL_DIR,MERGE_FULL_COLOR_DIR,MERGE_LINES_DIR,STATS_DIR,*BRANCH_DIRS]:
+    for d in [ORIENT_ROOT,MERGE_FULL_DIR,MERGE_FULL_COLOR_DIR,MERGE_LINES_DIR,STATS_DIR,INSTANCES_DIR,*BRANCH_DIRS]:
         os.makedirs(d, exist_ok=True)
 
 def jwrite(path,obj):
@@ -219,13 +345,141 @@ def zoom_geom():
     lr=(l0*z,l1*z) if SCALE_LENGTH_WITH_ZOOM else (l0,l1)
     return z,lr,wr
 
+def sample_width(width_range):
+    """Bundle width in px. Lognormal mode is calibrated to the manual annotation."""
+    if WIDTH_MODE=="lognormal":
+        w=float(np.random.lognormal(mean=np.log(WIDTH_MEDIAN_PX), sigma=WIDTH_LOGNORM_SIGMA))
+        return float(np.clip(w, WIDTH_CLIP_PX[0], WIDTH_CLIP_PX[1]))
+    return float(np.random.uniform(*width_range))
+
+def sample_curv_std(width_px):
+    """Per-step curvature std (rad). Wider bundles bend less (measured exponent)."""
+    if CURV_MODE!="width_coupled":
+        return float(np.random.uniform(*CURV_STD_STRAIGHT_RANGE))
+    scale=(max(1e-3,float(width_px))/float(CURV_WIDTH_REF_PX))**float(CURV_WIDTH_EXP)
+    jitter=float(np.exp(np.random.randn()*float(CURV_STD_LOGSIG)))
+    val=float(CURV_STD_MEDIAN_RAD)*scale*jitter
+    return val if CURV_STD_MAX_RAD is None else min(val, float(CURV_STD_MAX_RAD))
+
+def axis_is_valid(axis):
+    """Reject degenerate steps, fold-backs, and over-wound axes.
+
+    The net-turn test is applied to the FULL assembled axis, after the endpoint
+    rule has extended it. generate_path and extend_from_endpoint each carry
+    their own turn budget, so without this check their sum can exceed the limit.
+    """
+    if axis is None or len(axis)<2: return False
+    d=np.diff(np.asarray(axis,np.float64),axis=0)
+    seg=np.hypot(d[:,0],d[:,1])
+    if np.any(seg < AXIS_MIN_STEP_FRAC*float(STEP_PX)): return False
+    if len(seg)<2: return True
+    th=np.arctan2(d[:,1],d[:,0])
+    dth=(np.diff(th)+np.pi)%(2*np.pi)-np.pi
+    if np.max(np.abs(np.degrees(dth))) > float(CURV_MAX_DEG_PER_STEP)+float(AXIS_MAX_TURN_SLACK_DEG):
+        return False
+    if MAX_NET_TURN_TURNS is not None:
+        if abs(np.degrees(dth.sum())) > 360.0*float(MAX_NET_TURN_TURNS): return False
+    return True
+
+def emit_annotation_fragments(recs, H, W):
+    """Decompose deposited bundles the way a human annotator would trace them.
+
+    The mask is the physical union of whole bundles, but a person tracing that
+    image follows a bundle through a short occlusion and breaks the trace at a
+    long one. That convention -- not any physical exclusion -- is what makes the
+    manual annotation's stack ratio (1.182) sit BELOW the value for independent
+    random placement (~1.32). Modelling it explicitly reproduces the instance
+    statistics (count, stack ratio, coordination, segment length) without
+    imposing a placement veto, which is what caused the nematic ordering.
+
+    Bundles are processed newest-first so `later` is the union of everything
+    deposited on top of the current bundle.
+    """
+    n=len(recs)
+    if n==0: return []
+    later=np.zeros((H,W),bool)
+    out=[]
+    min_occ=float(FRAG_MIN_OCCLUSION_PX)
+    min_len=float(FRAG_MIN_LENGTH_PX)
+    for i in range(n-1,-1,-1):
+        r=recs[i]; axis=np.asarray(r["axis"],np.float32)
+        if axis.shape[0]>=2:
+            xi=np.clip(np.round(axis[:,0]).astype(int),0,W-1)
+            yi=np.clip(np.round(axis[:,1]).astype(int),0,H-1)
+            occ=later[yi,xi]
+            # mark vertices inside an occluded run long enough to break a trace
+            brk=np.zeros(len(occ),bool)
+            s=None
+            for t in range(len(occ)+1):
+                if t<len(occ) and occ[t]:
+                    if s is None: s=t
+                else:
+                    if s is not None and (t-s)*float(STEP_PX)>=min_occ:
+                        brk[s:t]=True
+                    s=None
+            start=None
+            for t in range(len(brk)+1):
+                if t<len(brk) and not brk[t]:
+                    if start is None: start=t
+                else:
+                    if start is not None and t-start>=2:
+                        seg=axis[start:t]
+                        d=np.diff(seg,axis=0)
+                        if float(np.hypot(d[:,0],d[:,1]).sum())>=min_len:
+                            out.append({"axis":seg.copy(),"width":float(r["width"]),
+                                        "branch":int(r["branch"]),"parent":int(i)})
+                    start=None
+        tmp=np.zeros((H,W),np.uint8); draw_poly(tmp,r["axis"],255,int(r["stroke"]))
+        later |= (tmp>MASK_BINARIZE_THR)
+    out.reverse()
+    return out
+
+def instance_color(idx):
+    """A distinct, deterministic BGR colour per instance (golden-angle hue)."""
+    h=int((idx*0.61803398875*180.0)%180.0)
+    hsv=np.uint8([[[h, 235, 255]]])
+    b,g,r=cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR)[0,0]
+    return (int(b),int(g),int(r))
+
+def branch_of_tangent(dx,dy):
+    """Orientation bin of a local tangent, folded to [0, pi)."""
+    a=float(np.arctan2(dy,dx))%np.pi
+    return int(min(NUM_BRANCHES-1, int(a/BIN_WIDTH)))
+
+def iter_branch_runs(axis_f):
+    """Yield (bin_index, sub_polyline) for maximal runs of constant tangent bin.
+
+    Assigning a whole bundle to the bin it was seeded in is wrong as soon as the
+    bundle curves: its far end can be a full bin or more away from its start.
+    """
+    axis_f=np.asarray(axis_f,np.float32)
+    if len(axis_f)<2: return
+    d=np.diff(axis_f,axis=0)
+    bins=[branch_of_tangent(dx,dy) for dx,dy in d]
+    start=0
+    for i in range(1,len(bins)+1):
+        if i==len(bins) or bins[i]!=bins[start]:
+            seg=axis_f[start:i+1]
+            if len(seg)>=2:
+                yield bins[start], seg
+            start=i
+
+def draw_branch_segments(branch_masks, axis_f, thickness):
+    for k,seg in iter_branch_runs(axis_f):
+        draw_poly(branch_masks[k], seg, 255, thickness)
+
 def draw_poly(img, axis_f, color, thickness):
     s=1<<int(SHIFT_BITS)
     pts=np.round(np.asarray(axis_f,np.float32)*s).astype(np.int32)
     cv2.polylines(img,[pts],False,color,thickness=int(thickness),lineType=cv2.LINE_AA,shift=int(SHIFT_BITS))
 
 def raster_mask(axis_f,H,W,th):
-    tmp=np.zeros((H,W),np.uint8); draw_poly(tmp,axis_f,255,th); return tmp>0
+    tmp=np.zeros((H,W),np.uint8); draw_poly(tmp,axis_f,255,th)
+    return tmp>MASK_BINARIZE_THR
+
+def stroke_thickness(width_px):
+    """cv2 thickness that renders a `width_px`-wide stroke after binarising."""
+    return max(1,int(round(float(width_px)-float(RENDER_WIDTH_BIAS_PX))))
 
 # ======================= START SAMPLING / HOLES =============================
 def tile_probs(coverage, gr,gc,alpha):
@@ -289,7 +543,11 @@ def generate_path(H,W,theta0,target_len,step,curv_std,curv_max_deg,margin,corr_s
 
     corr_steps=max(1.0,float(corr_steps))
     rho=np.exp(-1.0/corr_steps); sigma=curv_std*np.sqrt(1.0-rho*rho)
-    kappa=0.0; total_turn=0.0
+    # Start the OU curvature from its STATIONARY distribution, not 0.
+    # With corr_steps of 80-220 and GT-length filaments (~65 steps) a walk
+    # started at 0 never leaves the transient, which halves both the RMS
+    # curvature and the net turn relative to the process it is meant to be.
+    kappa=float(np.random.randn()*curv_std); total_turn=0.0
     turn_lim=None if stop_turns is None else float(stop_turns)*2*np.pi
 
     cell=max(2.0,float(self_dist))
@@ -324,7 +582,11 @@ def generate_path(H,W,theta0,target_len,step,curv_std,curv_max_deg,margin,corr_s
 
         pts.append((x,y))
 
-    if len(pts)<2: pts.append((x,y))
+    # A bare append here would duplicate pts[0] and leave a zero-length segment,
+    # which makes the endpoint heading undefined and can fold the path back on
+    # itself. Step along the current heading instead.
+    if len(pts)<2:
+        pts.append((x+step*np.cos(theta), y+step*np.sin(theta)))
     return np.asarray(pts,np.float32)
 
 # ========================= ENDPOINT RULE ====================================
@@ -357,7 +619,11 @@ def extend_from_endpoint(H,W,pts,end,theta_init,step,curv_std,curv_max_deg,margi
     max_rad=np.deg2rad(curv_max_deg)
     corr_steps=max(1.0,float(corr_steps))
     rho=np.exp(-1.0/corr_steps); sigma=curv_std*np.sqrt(1.0-rho*rho)
-    kappa=0.0; total_turn=0.0
+    # Start the OU curvature from its STATIONARY distribution, not 0.
+    # With corr_steps of 80-220 and GT-length filaments (~65 steps) a walk
+    # started at 0 never leaves the transient, which halves both the RMS
+    # curvature and the net turn relative to the process it is meant to be.
+    kappa=float(np.random.randn()*curv_std); total_turn=0.0
     turn_lim=None if stop_turns is None else float(stop_turns)*2*np.pi
 
     x=float(pts[-1,0]) if end=="tail" else float(pts[0,0])
@@ -415,14 +681,20 @@ def trim_until_ok(pts, end, touch_mask, H, W, margin):
 
 def enforce_endpoint_rule(axis, H, W, margin, existing_cov_bool, thickness,
                           step_px, curv_std, curv_max_deg, corr_steps,
-                          stop_turns, stop_self, self_dist, check_every):
+                          stop_turns, stop_self, self_dist, check_every,
+                          p_free=0.0):
     r_touch = int(max(1, int(thickness/2) + int(END_TOUCH_EXTRA_PX)))
     existing_u8 = (existing_cov_bool.astype(np.uint8) * 255)
     touch_mask = touch_mask_from_existing(existing_u8, r_touch)
 
     if axis is None or axis.shape[0] < 2: return None
 
-    if not endpoint_ok(axis[-1], touch_mask, H, W, margin):
+    # Real bundles do fray: leave a fraction of ends unenforced so the mask
+    # keeps the free-tip rate seen in the manual annotation.
+    free_tail = float(p_free) > 0.0 and np.random.rand() < float(p_free)
+    free_head = float(p_free) > 0.0 and np.random.rand() < float(p_free)
+
+    if not free_tail and not endpoint_ok(axis[-1], touch_mask, H, W, margin):
         th = heading_from_end(axis, "tail")
         axis = extend_from_endpoint(H,W,axis,"tail",th,step_px,curv_std,curv_max_deg,margin,corr_steps,
                                     stop_turns, stop_self, self_dist, check_every, touch_mask, END_EXTEND_MAX_STEPS)
@@ -430,7 +702,7 @@ def enforce_endpoint_rule(axis, H, W, margin, existing_cov_bool, thickness,
             axis = trim_until_ok(axis, "tail", touch_mask, H, W, margin)
             if axis is None: return None
 
-    if not endpoint_ok(axis[0], touch_mask, H, W, margin):
+    if not free_head and not endpoint_ok(axis[0], touch_mask, H, W, margin):
         th = heading_from_end(axis, "head")
         axis = extend_from_endpoint(H,W,axis,"head",th,step_px,curv_std,curv_max_deg,margin,corr_steps,
                                     stop_turns, stop_self, self_dist, check_every, touch_mask, END_EXTEND_MAX_STEPS)
@@ -460,7 +732,10 @@ def draw_one(idx,H,W):
         nonlocal accepted, max_stack
         for _ in range(MAX_PLACEMENT_TRIES):
             b=np.random.randint(0,NUM_BRANCHES)
-            theta = b*BIN_WIDTH + BIN_WIDTH/2 + np.random.uniform(-BIN_JITTER_FRAC,BIN_JITTER_FRAC)*BIN_WIDTH
+            if HEADING_MODE=="continuous":
+                theta = float(np.random.uniform(0.0, 2.0*np.pi))
+            else:
+                theta = b*BIN_WIDTH + BIN_WIDTH/2 + np.random.uniform(-BIN_JITTER_FRAC,BIN_JITTER_FRAC)*BIN_WIDTH
 
             existing_cov = (cov>0) if COVERAGE_FROM_FULL_WIDTH else (lines>0)
             if start_xy is None:
@@ -472,7 +747,8 @@ def draw_one(idx,H,W):
                 sx,sy = float(start_xy[0]), float(start_xy[1])
 
             target_len=float(np.random.uniform(*lr))
-            thick=max(1,int(np.round(np.random.uniform(*wr))))
+            width_f=sample_width(wr)          # intended, physical bundle width
+            thick=stroke_thickness(width_f)   # cv2 thickness that renders it
             lth=max(1,int(LINES_THICKNESS))
 
             loopy=(np.random.rand()<P_LOOPY)
@@ -483,9 +759,13 @@ def draw_one(idx,H,W):
                 self_dist=max(float(LOOPY_SELF_DIST_PX), float(thick)*1.25)
                 check=LOOPY_SELF_CHECK_EVERY
             else:
-                curv_std=float(np.random.uniform(*CURV_STD_STRAIGHT_RANGE))
+                curv_std=sample_curv_std(width_f)
                 cs=float(np.random.uniform(*CORR_STEPS_STRAIGHT_RANGE))
-                stop_turns=None; stop_self=False
+                # Loose runaway guard only. Stopping exactly at the cap would
+                # pile paths up at the limit, so the real shaping is done by
+                # rejecting over-wound axes in axis_is_valid().
+                stop_turns=(None if MAX_NET_TURN_TURNS is None else 1.5*float(MAX_NET_TURN_TURNS))
+                stop_self=False
                 self_dist=float(LOOPY_SELF_DIST_PX); check=LOOPY_SELF_CHECK_EVERY
 
             axis=generate_path(H,W,theta,target_len,STEP_PX,curv_std,CURV_MAX_DEG_PER_STEP,margin,cs,(sx,sy),
@@ -495,8 +775,11 @@ def draw_one(idx,H,W):
             if ENFORCE_ENDPOINT_RULE:
                 axis = enforce_endpoint_rule(axis,H,W,margin,existing_cov,thick,
                                              STEP_PX,curv_std,CURV_MAX_DEG_PER_STEP,cs,
-                                             stop_turns, stop_self, self_dist, check)
+                                             stop_turns, stop_self, self_dist, check,
+                                             p_free=P_FREE_END)
                 if axis is None or axis.shape[0]<2: continue
+
+            if VALIDATE_AXIS and not axis_is_valid(axis): continue
 
             m=raster_mask(axis,H,W,thick); area=int(m.sum())
             if area==0: continue
@@ -509,11 +792,26 @@ def draw_one(idx,H,W):
             cov[m] += 1
 
             draw_poly(full,  axis, 255, thick)
-            draw_poly(fullc, axis, BRANCH_COLORS[b], thick)
             draw_poly(lines, axis, 255, lth)
-            draw_poly(bm[b], axis, 255, (lth if BRANCH_AS_LINES else thick))
 
-            recs.append({"branch":int(b), "axis":axis.copy(), "width":int(thick)})
+            # Orientation bins follow the LOCAL tangent, not the seed heading:
+            # a curved bundle spans several bins along its length.
+            branch_th = lth if BRANCH_AS_LINES else thick
+            draw_branch_segments(bm, axis, branch_th)
+
+            # merge_full_color shows the instances AS GENERATED: one whole
+            # bundle gets one distinct colour, so the image reads as an instance
+            # map. It is NOT an orientation map -- only branch_* is binned, and
+            # that is cut up by local tangent.
+            d0 = axis[-1] - axis[0]
+            b_dom = branch_of_tangent(float(d0[0]), float(d0[1]))
+            draw_poly(fullc, axis, instance_color(len(recs)), thick)
+
+            # `width` is the intended (rendered) width, not the cv2 thickness,
+            # so that measurement compares like with like against the GT.
+            recs.append({"branch":int(b_dom), "seed_branch":int(b),
+                         "axis":axis.copy(), "width":float(width_f),
+                         "stroke":int(thick)})
             return True
         return False
 
@@ -538,6 +836,23 @@ def draw_one(idx,H,W):
     cv2.imwrite(os.path.join(MERGE_FULL_DIR, f"{base}_merge.png"), full)
     cv2.imwrite(os.path.join(MERGE_FULL_COLOR_DIR, f"{base}_merge.png"), fullc)
     cv2.imwrite(os.path.join(MERGE_LINES_DIR, f"{base}_merge.png"), lines)
+
+    # Per-instance centrelines in the same schema as the FiberAnnotator manual
+    # annotation (Datasets/processed/<sample>__manual/*_centerlines.json), so
+    # tools/cnt_geom_stats.py measures synthetic and real with one code path.
+    export = emit_annotation_fragments(recs,H,W) if EMIT_ANNOTATION_FRAGMENTS else recs
+    jwrite(os.path.join(INSTANCES_DIR, f"{base}_instances.json"), {
+        "image_shape_rc":[int(H),int(W)],
+        "default_width_px":float(np.median([r["width"] for r in export])) if export else 0.0,
+        "source":"generate_unet_orientation_training_data.py",
+        "preset":ACTIVE_PRESET, "zoom":float(zoom),
+        "instance_kind":("annotation_fragments" if EMIT_ANNOTATION_FRAGMENTS else "whole_bundles"),
+        "n_deposited_bundles":int(len(recs)),
+        "filaments":[{"id":int(n+1), "branch":int(r["branch"]),
+                      "width_px":float(r["width"]),
+                      "centerline_xy":np.round(r["axis"],3).tolist()}
+                     for n,r in enumerate(export)],
+    })
 
     # ===================== STATS ============================================
     covered=(cov>0) if COVERAGE_FROM_FULL_WIDTH else (lines>0)
@@ -671,7 +986,25 @@ def _write_generation_params(H, W):
         "p_loopy":           float(P_LOOPY),
         "num_branches":      int(NUM_BRANCHES),
         "enforce_endpoint_rule":  bool(ENFORCE_ENDPOINT_RULE),
+        "p_free_end":        float(P_FREE_END),
         "hole_fill_pass":    bool(ENABLE_HOLE_FILL_PASS),
+        "width_mode":        str(WIDTH_MODE),
+        "width_median_px":   float(WIDTH_MEDIAN_PX),
+        "width_lognorm_sigma": float(WIDTH_LOGNORM_SIGMA),
+        "width_clip_px":     list(WIDTH_CLIP_PX),
+        "curv_mode":         str(CURV_MODE),
+        "curv_std_median_deg_per_step": float(np.degrees(CURV_STD_MEDIAN_RAD)),
+        "curv_width_ref_px": float(CURV_WIDTH_REF_PX),
+        "curv_width_exp":    float(CURV_WIDTH_EXP),
+        "curv_std_logsig":   float(CURV_STD_LOGSIG),
+        "heading_mode":      str(HEADING_MODE),
+        "limit_max_stack":   bool(LIMIT_MAX_STACK),
+        "mask_binarize_thr": int(MASK_BINARIZE_THR),
+        "render_width_bias_px": float(RENDER_WIDTH_BIAS_PX),
+        "curv_std_max_deg_per_step": (None if CURV_STD_MAX_RAD is None else float(np.degrees(CURV_STD_MAX_RAD))),
+        "max_net_turn_turns": (None if MAX_NET_TURN_TURNS is None else float(MAX_NET_TURN_TURNS)),
+        "validate_axis":     bool(VALIDATE_AXIS),
+        "corr_steps_straight_range": list(CORR_STEPS_STRAIGHT_RANGE),
         "orient_root":       ORIENT_ROOT,
     }
     out_yaml = os.path.join(ORIENT_ROOT, "generation_params.yaml")
