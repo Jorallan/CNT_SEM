@@ -240,7 +240,12 @@ def contact_angle_from_orient(iid: np.ndarray, orient: np.ndarray, frontier: np.
         for dx in (-1,0,1):
             if dx == 0 and dy == 0: continue
             yy, xx = y + dy, x + dx
-            ok = (0 <= yy) & (yy < H) & (0 <= xx) & (xx < W) & (iid[yy,xx] == j)
+            # Clip before indexing: numpy evaluates iid[yy,xx] eagerly, so the
+            # bounds test alone does not protect it when a frontier pixel sits
+            # on the last row/column.
+            in_bounds = (0 <= yy) & (yy < H) & (0 <= xx) & (xx < W)
+            yc = np.clip(yy, 0, H - 1); xc = np.clip(xx, 0, W - 1)
+            ok = in_bounds & (iid[yc, xc] == j)
             if not np.any(ok): continue
             tj = np.arctan2(orient[...,1][yy[ok], xx[ok]], orient[...,0][yy[ok], xx[ok]])
             d = np.abs(ti[ok] - tj)
