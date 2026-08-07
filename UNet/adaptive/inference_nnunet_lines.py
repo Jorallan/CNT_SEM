@@ -67,6 +67,10 @@ NNUNET_DEVICE = "cuda"  # "cuda" on GPU nodes, "cpu" for login/head-node testing
 # "standard" -> uses default plans (no -p)
 # "resenc"   -> adds -p nnUNetResEncUNet{M|L|XL}Plans
 MODEL_TYPE = "resenc"  # "standard" | "resenc"
+# Must match training. train_nnunet_lines.py's module default is "XL" too; the
+# two used to disagree (train L / inference XL), which only survived because the
+# compact-export path recovers plans_name from the checkpoint. On the classic
+# nnUNet_* layout it would have passed -p ...XLPlans against an L model.
 RESENC_PRESET = "XL"    # "M" | "L" | "XL" (only used if MODEL_TYPE="resenc")
 
 # Trainer used during training (usually default nnUNetTrainer). Keep None unless you truly used a custom trainer.
@@ -75,12 +79,17 @@ NNUNET_TRAINER: Optional[str] = "nnUNetTrainerDA5"  # None -> default (nnUNetTra
 # --- Where nnU-Net training runs live ---
 # If REL_NNUNET_RUN_DIR is None, the script picks the most recent
 # timestamped run folder under UNet/adaptive that contains nnUNet_* folders.
-REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive", "runs")
-REL_NNUNET_RUN_DIR: Optional[str] = "2026-05-01_18-27-00"
+# train_nnunet_lines.py writes run folders to UNet/adaptive/<timestamp>, not to
+# UNet/adaptive/runs, so that is the base directory here.
+REL_NNUNET_BASE_DIR = os.path.join("UNet", "adaptive")
+REL_NNUNET_RUN_DIR: Optional[str] = None   # None -> newest run under the base dir
 
 # --- Input SEM images you want to predict on (folder with images) ---
-REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "corrected_1", "corrected")
-#REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem")
+# FOV-locked to 1.66 um, and to the same preprocessing variant the CycleGAN was
+# trained on (see CycleGAN/h5/configs/1p66micron_cal.yaml: raw_sem = corrected).
+# Predictions on sem_full_00000 can be scored directly against the manual
+# annotation with tools/validate_against_manual_gt.py.
+REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "1p66micron", "corrected")
 
 # --- Output root for this inference run (will create a timestamped subfolder) ---
 REL_OUTPUT_ROOT = os.path.join("Datasets", "processed", "unet", "sem_nnUNet_pred")
@@ -187,10 +196,16 @@ def prepare_compact_export(run_dir: Path, requested_checkpoint: str) -> Dict[str
     if not isinstance(plans, dict) or not isinstance(dataset_json, dict):
         raise RuntimeError(f"Checkpoint lacks embedded plans/dataset_json: {checkpoint_src}")
 
+    # train_nnunet_lines.py::write_config_json writes "configuration"/"folds"/
+    # "trainer"; the "nnunet_*" spellings below never matched anything, so every
+    # one of these lookups silently fell through to the checkpoint. Accept both.
     dataset_id = int(run_cfg.get("dataset_id") or run_cfg.get("dataset", {}).get("id") or DATASET_ID)
-    config = str(run_cfg.get("nnunet_config") or init_args.get("configuration") or NNUNET_CONFIG)
-    folds = str(run_cfg.get("nnunet_folds") or init_args.get("fold") or NNUNET_FOLDS)
-    trainer = str(run_cfg.get("nnunet_trainer") or checkpoint.get("trainer_name") or NNUNET_TRAINER or "nnUNetTrainer")
+    config = str(run_cfg.get("configuration") or run_cfg.get("nnunet_config")
+                 or init_args.get("configuration") or NNUNET_CONFIG)
+    folds = str(run_cfg.get("folds") or run_cfg.get("nnunet_folds")
+                or init_args.get("fold") or NNUNET_FOLDS)
+    trainer = str(run_cfg.get("trainer") or run_cfg.get("nnunet_trainer")
+                  or checkpoint.get("trainer_name") or NNUNET_TRAINER or "nnUNetTrainer")
     plans_name = str(plans.get("plans_name") or resenc_plans_identifier(RESENC_PRESET))
     dataset_name = str(plans.get("dataset_name") or f"Dataset{dataset_id:03d}")
 
