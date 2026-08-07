@@ -657,6 +657,21 @@ def emit_descriptor_npz(sample: Sample, out_path: str | Path) -> Path:
 # Report
 # =========================================================================== #
 
+def merge_descs(descs: Sequence[Dict[str, object]]) -> Dict[str, object]:
+    """Pool several annotations into one descriptor set."""
+    if len(descs) == 1:
+        return descs[0]
+    out = dict(network=dict(descs[0]["network"]),
+               instances=[r for d in descs for r in d["instances"]],
+               contact_angles_deg=[a for d in descs for a in d.get("contact_angles_deg", [])],
+               k_rms_windows=[k for d in descs for k in d.get("k_rms_windows", [])])
+    for key in ("coverage_fraction", "stack_ratio", "end_edge_frac",
+                "end_touch_frac", "end_free_frac", "n_instances"):
+        out["network"][key] = float(np.mean([float(d["network"][key]) for d in descs]))
+    out["network"]["name"] = "+".join(str(d["network"]["name"]) for d in descs)
+    return out
+
+
 def build_report(gt_desc: Dict[str, object], syn_descs: List[Dict[str, object]],
                  label: str) -> Dict[str, object]:
     metrics_report = {}
@@ -790,13 +805,22 @@ def write_instance_csv(descs: Sequence[Dict[str, object]], out_csv: str | Path) 
 # CLI
 # =========================================================================== #
 
-DEFAULT_GT = REPO_ROOT / "Datasets/processed/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual"
+# Both manually annotated 1.66 um images. Calibration targets should be pooled
+# over all of them; the KS distance BETWEEN them is the irreducible floor.
+DEFAULT_GT = [
+    REPO_ROOT / "Datasets/processed/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual",
+    REPO_ROOT / "Datasets/processed/B58-B3-S2_110_Electron_TLD_Custom_1.66um_manual",
+]
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--gt", default=str(DEFAULT_GT), help="Manual annotation folder")
+    ap.add_argument("--gt", nargs="+", default=[str(d) for d in DEFAULT_GT],
+                    help="Manual annotation folder(s). Pass several to pool them: "
+                         "calibrating to one image overfits it, and the KS distance "
+                         "BETWEEN annotations is the floor any synthetic set can "
+                         "meaningfully reach.")
     ap.add_argument("--syn", default=None,
                     help="Generated mask root (must contain instances/)")
     ap.add_argument("--syn-limit", type=int, default=12,
@@ -810,13 +834,23 @@ def main() -> None:
                          "measuring, so lengths do not depend on tracing convention")
     args = ap.parse_args()
 
-    gt = load_manual_gt(args.gt)
-    print(f"[gt ] {gt.name}: {len(gt.instances)} instances, shape {gt.shape_hw}")
-    if args.split_at_crossings:
-        gt_split = split_at_crossings(gt)
-        print(f"[gt ] split at crossings -> {len(gt_split.instances)} segments")
-        gt = gt_split
-    gt_desc = describe(gt)
+    gt_samples = []
+    for d in args.gt:
+        g = load_manual_gt(d)
+        print(f"[gt ] {g.name}: {len(g.instances)} instances, shape {g.shape_hw}")
+        if args.split_at_crossings:
+            g = split_at_crossings(g)
+            print(f"[gt ] split at crossings -> {len(g.instances)} segments")
+        gt_samples.append(g)
+    gt_descs = [describe(g) for g in gt_samples]
+    gt_desc = merge_descs(gt_descs)
+    gt = gt_samples[0]
+    if len(gt_descs) > 1:
+        from scipy import stats as _st
+        print(f"[gt ] pooled {len(gt_descs)} annotations -> {len(gt_desc['instances'])} instances")
+        for m in ("width_px", "arc_len_px", "coordination"):
+            a, b = pool([gt_descs[0]], m), pool([gt_descs[1]], m)
+            print(f"       GT-vs-GT floor  KS({m:<12}) = {_st.ks_2samp(a, b).statistic:.3f}")
 
     if args.emit_npz:
         p = emit_descriptor_npz(gt, args.emit_npz)
