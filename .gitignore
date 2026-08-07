@@ -93,3 +93,9 @@ logs/
 *.pth
 *.onnx
 .DS_Store
+
+# Machine-specific operational notes (job submission, walltimes)
+LOCAL_NOTES.md
+
+# Shell scripts are machine-specific launchers, kept local
+*.sh
