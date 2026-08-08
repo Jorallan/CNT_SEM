@@ -72,10 +72,10 @@ NNUNET_TRAINER: Optional[str] = "nnUNetTrainerDA5"
 # against merge_full by mistake -- its masks measure coverage 0.465 / width
 # 14 px -- so its predictions are not a valid axis baseline.
 # Score axis models with:
-#   tools/validate_against_manual_gt.py --target lines --lines-thickness 4
+#   tools/calibration/validate_against_manual_gt.py --target lines --lines-thickness 4
 # -----------------------------------------------------------------------------
-REL_SEM_TRAIN_DIR = Path("Datasets/nn_UNet_training/1p66_cal/sem")
-REL_MASK_LINES_DIR = Path("Datasets/nn_UNet_training/1p66_cal/masks")
+REL_SEM_TRAIN_DIR = Path("Datasets/nn_UNet_training/set4/SEMs")
+REL_MASK_LINES_DIR = Path("Datasets/nn_UNet_training/set4/masks")
 REL_IMAGES_TS_SOURCE_DIR: Optional[Path] = None
 
 REL_NNUNET_BASE_DIR = Path("UNet/adaptive")
@@ -86,10 +86,23 @@ ARTIFACT_SYNC_INTERVAL_S = 60.0
 DATASET_ID = 205
 DATASET_NAME = "CNTSEM_1p66_cal"
 
-# Masks are anti-aliased PNGs. CycleGAN binarises them at >127
-# (run_CycleGAN.build_trainB), so nnU-Net must use the same cut or its labels
-# are ~4 px wider per bundle than the masks the CycleGAN was trained against.
-MASK_THRESHOLD = 128
+# Binarisation cut for the LABEL. This directly sets the target width, so it is
+# not a bookkeeping detail.
+#
+# Measured on merge_lines (1.66 um calibrated set):
+#     >= 1    coverage 0.1014, width 2.80 px
+#     >= 128  coverage 0.0487, width 2.00 px      (2.08x narrower)
+# Skeleton length and component count are identical either way, so this changes
+# WIDTH only, not connectivity.
+#
+# It was briefly set to 128 to match the CycleGAN, which binarises masks at >127
+# in run_CycleGAN.build_trainB. That argument holds for merge_full, where a 4 px
+# discrepancy on a 14 px bundle is a real mismatch -- but the CycleGAN never
+# consumes merge_lines, so for the axis target it imposed consistency between
+# two things that are never compared, and cost 0.8 px of label width. A 2.8 px
+# target is also markedly more tolerant of sub-pixel localisation error than a
+# 2.0 px one, which matters for a structure this thin.
+MASK_THRESHOLD = 1
 
 NNUNET_CONFIG = "2d"
 NNUNET_FOLDS = "all"
