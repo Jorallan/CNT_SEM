@@ -8,7 +8,7 @@ FiberAnnotator annotation, on two axes:
   1. pixel agreement  - IoU, Dice, precision, recall, boundary F1
   2. geometry         - the same descriptors used to calibrate the mask
                         generator (coverage, width, tortuosity, curvature),
-                        via tools/cnt_geom_stats.py
+                        via tools/calibration/cnt_geom_stats.py
 
 The annotation lives on the raw pixel grid (1024x1536: the raw SEM with its
 70 px info bar cropped). Predictions usually come from the scale-normalised
@@ -24,8 +24,8 @@ Ground-truth rasters this script can emit (``--emit-gt``):
 
 Usage
 -----
-    python tools/validate_against_manual_gt.py --emit-gt Datasets/processed/gt_1p66
-    python tools/validate_against_manual_gt.py --pred path/to/pred_mask.png --target full
+    python tools/calibration/validate_against_manual_gt.py --emit-gt Datasets/processed/calibration/gt_rasters
+    python tools/calibration/validate_against_manual_gt.py --pred path/to/pred_mask.png --target full
 
 Author: Oday Allan
 """
@@ -40,8 +40,8 @@ from typing import Dict, Optional
 import cv2
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_GT_DIR = REPO_ROOT / "Datasets/processed/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_GT_DIR = REPO_ROOT / "Datasets/processed/annotations/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual"
 
 # The annotated image is the first raw 1.66 um SEM, i.e. sem_full_00000 after
 # databar cropping / scale normalisation.

@@ -1,10 +1,10 @@
 # Calibrating the 1.66 µm mask generator against the manual annotation
 
-Reference: `Datasets/processed/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual`
+Reference: `Datasets/processed/annotations/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual`
 (FiberAnnotator output — 280 filament instances + 16 blobs, 1024×1536).
 
-Measurement code: `tools/cnt_geom_stats.py`.
-Reports: `Datasets/processed/calibration_report/{before,after,before_split,after_split}/`.
+Measurement code: `tools/calibration/cnt_geom_stats.py`.
+Reports: `Datasets/processed/calibration/report/{before,after,before_split,after_split}/`.
 
 ---
 
@@ -306,7 +306,7 @@ Two-sample KS and Wasserstein against the manual annotation. "BEFORE" is the
 Width–curvature coupling is now reproduced: synthetic log-log slope **−1.036**
 (GT −0.95), ρ = −0.316 (GT −0.184).
 
-Figures: `Datasets/processed/calibration_report/after/distributions.png`
+Figures: `Datasets/processed/calibration/report/after/distributions.png`
 (six overlaid histograms) and `.../visual_before_after.png` (real SEM | GT mask
 | synthetic before | synthetic after, matched 512 px crops).
 
@@ -333,13 +333,13 @@ python tools/generate_unet_orientation_training_data.py \
     --preset fov_1p66 --output 1p66micron_cal --n 60 --seed 2026
 
 # verify against the manual annotation
-python tools/cnt_geom_stats.py --syn Datasets/raw/masks/1p66micron_cal \
-    --out Datasets/processed/calibration_report/after
-python tools/cnt_geom_stats.py --syn Datasets/raw/masks/1p66micron_cal \
+python tools/calibration/cnt_geom_stats.py --syn Datasets/raw/masks/1p66micron_cal \
+    --out Datasets/processed/calibration/report/after
+python tools/calibration/cnt_geom_stats.py --syn Datasets/raw/masks/1p66micron_cal \
     --split-at-crossings
 
 # run the legacy descriptor/plot code on the GT
-python tools/cnt_geom_stats.py --emit-npz Datasets/processed/gt_1p66/gt_descriptors.npz
-python tools/cnt_descriptors.py Datasets/processed/gt_1p66/gt_descriptors.npz --no-show \
-    --save-prefix Datasets/processed/gt_1p66/desc
+python tools/calibration/cnt_geom_stats.py --emit-npz Datasets/processed/calibration/gt_rasters/gt_descriptors.npz
+python tools/calibration/cnt_descriptors.py Datasets/processed/calibration/gt_rasters/gt_descriptors.npz --no-show \
+    --save-prefix Datasets/processed/calibration/gt_rasters/desc
 ```

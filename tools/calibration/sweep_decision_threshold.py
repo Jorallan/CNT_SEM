@@ -25,7 +25,7 @@ the material rather than from the single annotation, and a plain-threshold
 baseline on the raw SEM for reference.
 
 Usage:
-    python tools/sweep_decision_threshold.py \
+    python tools/calibration/sweep_decision_threshold.py \
         --run-dir UNet/adaptive/2026-05-07_16-03-55 \
         --out Datasets/processed/validation/threshold_sweep
 
@@ -42,8 +42,8 @@ from typing import Dict, Optional
 import cv2
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-GT_DIR = REPO_ROOT / "Datasets/processed/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GT_DIR = REPO_ROOT / "Datasets/processed/annotations/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual"
 DEFAULT_SEM = REPO_ROOT / "Datasets/raw/sem/1p66micron/corrected/sem_full_00000.tif"
 TARGET_COVERAGE = 0.4395          # manual annotation, and the generator's target
 

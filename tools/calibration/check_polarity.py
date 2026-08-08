@@ -19,9 +19,9 @@ C > 0  => bundles brighter than background  => CORRECT
 C < 0  => inverted
 
 Usage:
-    python tools/check_polarity.py CycleGAN/images/<run>/epoch_0010.png
-    python tools/check_polarity.py --latest CycleGAN/images/<run>
-    python tools/check_polarity.py --all-runs          # every run, newest preview
+    python tools/calibration/check_polarity.py CycleGAN/images/<run>/epoch_0010.png
+    python tools/calibration/check_polarity.py --latest CycleGAN/images/<run>
+    python tools/calibration/check_polarity.py --all-runs          # every run, newest preview
 
 Author: Oday Allan
 """
@@ -37,7 +37,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 IMAGES_ROOT = REPO_ROOT / "CycleGAN" / "images"
 
 

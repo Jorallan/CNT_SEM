@@ -24,7 +24,7 @@ Comparison uses two-sample KS and Wasserstein (EMD) distances, so a
 calibration change is verifiable rather than eyeballed.
 
 The npz emitter (``--emit-npz``) writes the ``instance_id/fg/boundary/
-centerline/thickness/orient`` bundle that ``tools/cnt_descriptors.py``
+centerline/thickness/orient`` bundle that ``tools/calibration/cnt_descriptors.py``
 consumes, so the existing descriptor/plot code runs unchanged on either source.
 
 Author: Oday Allan
@@ -43,7 +43,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # --------------------------------------------------------------------------- #
 # Measurement knobs. These are measurement-scale choices: curvature in
@@ -614,7 +614,7 @@ def width_curvature_coupling(desc: Dict[str, object]) -> Dict[str, float]:
 
 
 # =========================================================================== #
-# npz emitter for tools/cnt_descriptors.py
+# npz emitter for tools/calibration/cnt_descriptors.py
 # =========================================================================== #
 
 def emit_descriptor_npz(sample: Sample, out_path: str | Path) -> Path:
@@ -808,8 +808,8 @@ def write_instance_csv(descs: Sequence[Dict[str, object]], out_csv: str | Path) 
 # Both manually annotated 1.66 um images. Calibration targets should be pooled
 # over all of them; the KS distance BETWEEN them is the irreducible floor.
 DEFAULT_GT = [
-    REPO_ROOT / "Datasets/processed/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual",
-    REPO_ROOT / "Datasets/processed/B58-B3-S2_110_Electron_TLD_Custom_1.66um_manual",
+    REPO_ROOT / "Datasets/processed/annotations/B58-B3-S2_100_Electron_TLD_Custom_1.66_um__manual",
+    REPO_ROOT / "Datasets/processed/annotations/B58-B3-S2_110_Electron_TLD_Custom_1.66um_manual",
 ]
 
 

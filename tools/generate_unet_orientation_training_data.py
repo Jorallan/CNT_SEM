@@ -15,14 +15,14 @@ Outputs per image:
   merge_full_color/  instance map, one colour per bundle
   branch_1..6/       per-orientation-bin masks, split by LOCAL tangent
   instances/         per-instance centrelines + widths, in the same schema as
-                     the FiberAnnotator annotation, so tools/cnt_geom_stats.py
+                     the FiberAnnotator annotation, so tools/calibration/cnt_geom_stats.py
                      can measure synthetic and real with one code path
 
 Presets:
   fov_1p66   calibrated against the manual annotation of that field of view --
              width, curvature, the width->curvature coupling, coverage, stacking
              and free-end rate are all measured, not guessed. See
-             tools/CALIBRATION_1p66.md.
+             tools/calibration/CALIBRATION_1p66.md.
   legacy_0   the historical default; reproduces Datasets/raw/masks/1p66micron
              and unet_orientation_7.
 
@@ -31,7 +31,7 @@ Usage:
       --output 1p66micron_cal --n 60 --seed 2026
 
 Verify any parameter change against the ground truth with:
-  python tools/cnt_geom_stats.py --syn Datasets/raw/masks/<output>
+  python tools/calibration/cnt_geom_stats.py --syn Datasets/raw/masks/<output>
 """
 import argparse
 import os, json
@@ -183,7 +183,7 @@ PRESETS={
     # Calibrated against the single manually annotated 1.66 um image
     # (Datasets/processed/B58-B3-S2_100_..._1.66_um__manual). Every value below
     # that differs from legacy_0 was measured, not guessed -- see
-    # tools/cnt_geom_stats.py for the measurement code.
+    # tools/calibration/cnt_geom_stats.py for the measurement code.
     "fov_1p66":{
         "N_IMAGES":50, "IMG_SIZE":(1024,1536), "SEED":123,
         # no magnification jitter: the whole point of an FOV-locked dataset
@@ -749,7 +749,7 @@ def draw_one(idx,H,W):
 
     # Per-instance centrelines in the same schema as the FiberAnnotator manual
     # annotation (Datasets/processed/<sample>__manual/*_centerlines.json), so
-    # tools/cnt_geom_stats.py measures synthetic and real with one code path.
+    # tools/calibration/cnt_geom_stats.py measures synthetic and real with one code path.
     export = emit_annotation_fragments(recs,H,W) if EMIT_ANNOTATION_FRAGMENTS else recs
     jwrite(os.path.join(INSTANCES_DIR, f"{base}_instances.json"), {
         "image_shape_rc":[int(H),int(W)],
