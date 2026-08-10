@@ -17,6 +17,7 @@ Outputs per image:
   instances/         per-instance centrelines + widths, in the same schema as
                      the FiberAnnotator annotation, so tools/calibration/cnt_geom_stats.py
                      can measure synthetic and real with one code path
+  plecta_scenes/     optional overlap-aware whole-bundle evaluation scenes
 
 Presets:
   fov_1p66   calibrated against the manual annotation of that field of view --
@@ -34,7 +35,7 @@ Verify any parameter change against the ground truth with:
   python tools/calibration/cnt_geom_stats.py --syn Datasets/raw/masks/<output>
 """
 import argparse
-import os, json
+import os, json, subprocess
 import numpy as np
 import cv2
 
@@ -141,6 +142,7 @@ ENABLE_HOLE_FILL_PASS=True; HOLE_FILL_ITERS=400; HOLE_FILL_MIN_RADIUS_PX=10
 COVERAGE_FROM_FULL_WIDTH=True
 
 SAVE_PROGRESS=True; VERBOSE_PER_IMAGE=False
+PLECTA_EXPORT=False
 
 # paths
 ORIENT_ROOT=os.path.join(ROOT_DIR,"Datasets","raw","masks","unet_orientation_5")
@@ -623,7 +625,63 @@ def enforce_endpoint_rule(axis, H, W, margin, existing_cov_bool, thickness,
     return None if axis.shape[0] < 2 else axis
 
 # ============================ MAIN IMAGE ====================================
-def draw_one(idx,H,W):
+def _git_commit():
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT_DIR, text=True,
+            stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+def write_plecta_scene(idx, H, W, lines, full, recs, scene_seed):
+    """Write one clean-mask scene with overlap-preserving physical identities."""
+    cov = int(round(100.0 * (1.0 - float(TARGET_EMPTY_FRACTION))))
+    out = os.path.join(ORIENT_ROOT, "plecta_scenes", f"cov{cov}",
+                       f"synth_{idx:04d}")
+    os.makedirs(out, exist_ok=True)
+
+    # OpenCV anti-aliasing leaves nonzero shoulders. The training pipeline and
+    # this export use the calibrated >=128 convention, not PLECTA's generic >0
+    # image-reader threshold.
+    axis = (lines > MASK_BINARIZE_THR).astype(np.uint8) * 255
+    cv2.imwrite(os.path.join(out, "mask_w1.png"), axis)
+    cv2.imwrite(os.path.join(out, "mask_clean.png"), axis)
+
+    ids = np.arange(1, len(recs) + 1, dtype=np.int32)
+    indptr = [0]
+    chunks = []
+    labels = np.zeros((H, W), np.uint16)
+    for iid, rec in enumerate(recs, start=1):
+        layer = raster_mask(rec["axis"], H, W, int(rec["stroke"]))
+        flat = np.flatnonzero(layer.ravel()).astype(np.uint64)
+        chunks.append(flat)
+        indptr.append(indptr[-1] + len(flat))
+        labels[layer] = iid
+    indices = (np.concatenate(chunks) if chunks else
+               np.zeros(0, dtype=np.uint64))
+    np.savez_compressed(
+        os.path.join(out, "gt_multilabel.npz"),
+        shape=np.asarray([H, W], dtype=np.int64),
+        ids=ids,
+        indptr=np.asarray(indptr, dtype=np.uint64),
+        indices=indices,
+    )
+    cv2.imwrite(os.path.join(out, "gt_labels.tif"), labels)
+    jwrite(os.path.join(out, "gt_meta.json"), {
+        "seed": int(scene_seed),
+        "batch_seed": int(SEED),
+        "batch_index": int(idx),
+        "n_filaments": int(len(recs)),
+        "target_coverage": float(1.0 - TARGET_EMPTY_FRACTION),
+        "measured_coverage": float((full > MASK_BINARIZE_THR).mean()),
+        "axis_threshold": int(MASK_BINARIZE_THR + 1),
+        "instance_kind": "whole_deposited_bundles",
+        "generator": "tools/generate_unet_orientation_training_data.py",
+        "generator_commit": _git_commit(),
+        "preset": ACTIVE_PRESET,
+    })
+
+def draw_one(idx,H,W,scene_seed=None):
     bm=[np.zeros((H,W),np.uint8) for _ in range(NUM_BRANCHES)]
     full=np.zeros((H,W),np.uint8); fullc=np.zeros((H,W,3),np.uint8); lines=np.zeros((H,W),np.uint8)
     cov=np.zeros((H,W),np.uint16)
@@ -747,6 +805,9 @@ def draw_one(idx,H,W):
     cv2.imwrite(os.path.join(MERGE_FULL_COLOR_DIR, f"{base}_merge.png"), fullc)
     cv2.imwrite(os.path.join(MERGE_LINES_DIR, f"{base}_merge.png"), lines)
 
+    if PLECTA_EXPORT:
+        write_plecta_scene(idx, H, W, lines, full, recs, scene_seed)
+
     # Per-instance centrelines in the same schema as the FiberAnnotator manual
     # annotation (Datasets/processed/<sample>__manual/*_centerlines.json), so
     # tools/calibration/cnt_geom_stats.py measures synthetic and real with one code path.
@@ -792,6 +853,8 @@ def parse_args():
     ap.add_argument("--zoom-max", type=float, default=None, help="Max zoom factor.")
     ap.add_argument("--target-empty", type=float, default=None,
                     help="Target empty fraction (lower = denser masks). e.g. 0.50 = ~50%% covered.")
+    ap.add_argument("--plecta-export", action="store_true",
+                    help="also export thresholded masks and overlap-aware whole-bundle GT for PLECTA")
     return ap.parse_args()
 
 def _write_generation_params(H, W):
@@ -836,6 +899,7 @@ def _write_generation_params(H, W):
         "validate_axis":     bool(VALIDATE_AXIS),
         "corr_steps_straight_range": list(CORR_STEPS_STRAIGHT_RANGE),
         "orient_root":       ORIENT_ROOT,
+        "plecta_export":     bool(PLECTA_EXPORT),
     }
     out_yaml = os.path.join(ORIENT_ROOT, "generation_params.yaml")
     try:
@@ -854,7 +918,7 @@ def main():
     apply_preset(args.preset)
 
     # Apply CLI overrides on top of preset values
-    global N_IMAGES, SEED, BASE_WIDTH_RANGE, BASE_LENGTH_RANGE, ZOOM_RANGE, TARGET_EMPTY_FRACTION
+    global N_IMAGES, SEED, BASE_WIDTH_RANGE, BASE_LENGTH_RANGE, ZOOM_RANGE, TARGET_EMPTY_FRACTION, PLECTA_EXPORT
     if args.n is not None:    N_IMAGES = int(args.n)
     if args.seed is not None: SEED     = int(args.seed)
     if (args.width_min is not None) or (args.width_max is not None):
@@ -871,6 +935,7 @@ def main():
         ZOOM_RANGE = (float(zmin), float(zmax))
     if args.target_empty is not None:
         TARGET_EMPTY_FRACTION = float(args.target_empty)
+    PLECTA_EXPORT = bool(args.plecta_export)
     if args.output is not None:
         out = args.output
         if not os.path.isabs(out):
@@ -898,7 +963,10 @@ def main():
     print(f"Params written to: {params_path}\n")
 
     for i in range(N_IMAGES):
-        draw_one(i,H,W)
+        scene_seed = int(SEED + i) if PLECTA_EXPORT else None
+        if scene_seed is not None:
+            np.random.seed(scene_seed)
+        draw_one(i,H,W,scene_seed=scene_seed)
         if SAVE_PROGRESS and ((i+1)%20==0 or i==N_IMAGES-1):
             print(f"  -> {i+1}/{N_IMAGES} done")
     print("Done.")
