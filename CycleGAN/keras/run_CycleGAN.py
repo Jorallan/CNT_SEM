@@ -1,10 +1,10 @@
 # run_CycleGAN.py
-# Location: C:\Repos\CNT_SEM\CycleGAN\keras
+# Location: C:\Repos\4_SEM_tools\CNT_SEM\CycleGAN\keras
 #
 # CycleGAN TRAINING ONLY (extracted from MasterPipeline).
 # Assumptions:
 #   - Working directory is always: CNT_SEM
-#   - config.yaml lives in:       C:\Repos\CNT_SEM\CycleGAN\keras\config.yaml
+#   - config.yaml lives in:       C:\Repos\4_SEM_tools\CNT_SEM\CycleGAN\keras\config.yaml
 #   - dataset/output folders remain exactly as configured (paths in config are relative to CNT_SEM)
 
 from __future__ import annotations

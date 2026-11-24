@@ -49,7 +49,7 @@ THIS_DIR = Path(__file__).resolve().parent
 ADAPTIVE_DIR = THIS_DIR
 ROOT_DIR = (ADAPTIVE_DIR / ".." / "..").resolve()  # CNT_SEM root
 # If needed:
-# ROOT_DIR = Path(r"C:\Repos\CNT_SEM").resolve()
+# ROOT_DIR = Path(r"C:\Repos\4_SEM_tools\CNT_SEM").resolve()
 
 
 # =============================================================================
