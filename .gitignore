@@ -99,3 +99,7 @@ LOCAL_NOTES.md
 
 # Shell scripts are machine-specific launchers, kept local
 *.sh
+
+# SyntheticSEM lives in its own repo at C:\Repos\SyntheticSEM now.
+# This entry is a safety net in case a stray copy ever reappears here.
+SyntheticSEM/
