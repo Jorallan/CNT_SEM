@@ -52,9 +52,8 @@ def _best_ckpt_in_run(run: str):
 
     TopKCheckpoint names files ckpt_epoch-NNNN_ckptscore-X.XXXXXX.weights.h5,
     where the score is KID + 0.5 * spectral distance and LOWER IS BETTER. The
-    last epoch is often not the best one -- in run 2026-08-07_12-46-33 the
-    score bottomed at 0.126 around epoch 107 and was back up at ~0.19 by 115 --
-    so defaulting to final.weights.h5 would ship a measurably worse generator.
+    last epoch is often not the best one, so defaulting to final.weights.h5
+    can give a measurably worse generator.
     """
     best, best_score = None, float("inf")
     for p in glob.glob(os.path.join(run, "ckpt_epoch-*_ckptscore-*.weights.h5")):

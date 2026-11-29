@@ -481,10 +481,10 @@ class CycleGAN:
     # LR schedule
     # -------------------------
     def linear_decay(self, epoch, current_lr):
-        """Kept for reference/compat. See LinearLRDecay for the live schedule.
+        """Kept for compatibility. See LinearLRDecay for the live schedule.
 
-        This was previously handed to keras.callbacks.LearningRateScheduler,
-        which writes to `model.optimizer` -- but CycleGanModel.compile() calls
+        Not used with keras.callbacks.LearningRateScheduler: that writes to
+        `model.optimizer`, but CycleGanModel.compile() calls
         super().compile() with no optimizer, so Keras installed a default
         rmsprop that nothing trains with. The four real Adam optimizers were
         never touched, and lr_gen was bit-identical at epoch 0 and epoch 199
@@ -2094,11 +2094,10 @@ class GANMonitor(keras.callbacks.Callback):
         self._real_tiles_u8_rgb = self._to_uint8_rgb(real_tiles)
         n = int(self._real_tiles_u8_rgb.shape[0])
         # KID needs subset_size <= min(n_real, n_fake).
-        # NOTE: this used to be min(self.kid_subsets, n), which confused KID's
-        # `subsets` (how MANY subsets to draw, 10) with `subset_size` (how many
-        # samples per subset). With 180 real tiles available it estimated MMD
-        # from 10 Inception feature vectors, which is noise -- so the epoch
-        # ranking that drives TopKCheckpoint was close to random.
+        # `subset_size` (samples per subset) is distinct from `kid_subsets`
+        # (how many subsets are drawn); using kid_subsets here would estimate
+        # MMD from a handful of feature vectors and make the epoch ranking
+        # used by TopKCheckpoint close to random.
         self._kid_subset_size = max(2, min(n, REALISM_KID_MAX_SUBSET_SIZE))
         self._realism_ready = True
         print(f"[GANMonitor] realism eval ready: {n} real tiles "

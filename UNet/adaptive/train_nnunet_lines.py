@@ -59,18 +59,14 @@ NNUNET_TRAINER: Optional[str] = "nnUNetTrainerDA5"
 #
 # REL_SEM_TRAIN_DIR must be the CycleGAN B->A output produced from the masks in
 # REL_MASK_TRAIN_DIR, and the two are matched by file stem, so they have to come
-# from the same generation run. The previous defaults
-# ("Datasets/processed/cyclegan/Synthetic SEM/2026-03-03_23-47-38_2086" and
-# "Datasets/raw/masks/unet_orientation_7/merge_lines") were from a March run
-# that predates the per-FOV split entirely and is not 1.66 um specific.
+# from the same generation run.
 #
 # THE TARGET IS THE BUNDLE AXIS, not the bundle body. The label must be
 # merge_lines (1-4 px wide centrelines, coverage ~0.05), never merge_full.
 # merge_full is only the CycleGAN's input, because the synthetic SEM has to
 # show full-width bundles; the two share file stems so they stay aligned.
-# Worth knowing: the set3 run (UNet/adaptive/2026-05-07_16-03-55) was trained
-# against merge_full by mistake -- its masks measure coverage 0.465 / width
-# 14 px -- so its predictions are not a valid axis baseline.
+# A model trained against merge_full (coverage ~0.47, width ~14 px) is not a
+# valid axis baseline.
 # Score axis models with:
 #   tools/calibration/validate_against_manual_gt.py --target lines --lines-thickness 4
 # -----------------------------------------------------------------------------

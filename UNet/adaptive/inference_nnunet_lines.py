@@ -65,10 +65,10 @@ NNUNET_DEVICE = "cuda"  # "cuda" on GPU nodes, "cpu" for login/head-node testing
 # "standard" -> uses default plans (no -p)
 # "resenc"   -> adds -p nnUNetResEncUNet{M|L|XL}Plans
 MODEL_TYPE = "resenc"  # "standard" | "resenc"
-# Must match training. train_nnunet_lines.py's module default is "XL" too; the
-# two used to disagree (train L / inference XL), which only survived because the
-# compact-export path recovers plans_name from the checkpoint. On the classic
-# nnUNet_* layout it would have passed -p ...XLPlans against an L model.
+# Must match training (train_nnunet_lines.py defaults to "XL" as well). The
+# compact-export path recovers plans_name from the checkpoint; on the classic
+# nnUNet_* layout this preset is passed as -p ...<preset>Plans, so a mismatch
+# would select the wrong plans.
 RESENC_PRESET = "XL"    # "M" | "L" | "XL" (only used if MODEL_TYPE="resenc")
 
 # Trainer used during training (usually default nnUNetTrainer). Keep None unless you truly used a custom trainer.

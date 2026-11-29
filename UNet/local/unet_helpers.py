@@ -20,9 +20,8 @@ class Measure:
     """
     Minimal measurement helper used by the local UNet pipeline.
 
-    The legacy project shipped a much larger ``Measurements.py`` module. For the
-    self-contained ``UNet_lines`` refactor we only keep the segmentation logic
-    that the training and inference scripts actually use.
+    Only the segmentation logic used by the training and inference scripts is
+    kept here.
     """
 
     @staticmethod

@@ -195,10 +195,9 @@ def clear_directory(directory):
 def ensure_test_set(train_dir, test_dir, k=20):
     """Move k tiles out of train into test, so test is a genuine hold-out.
 
-    This used to shutil.copy2, which left testA as a 20-of-27 subset of trainA
-    (74% overlap). testA is also the reference set for the KID checkpoint
-    score, so the model was being scored for realism against images it trained
-    on.
+    Moving (not copying) keeps testA disjoint from trainA. testA is also the
+    reference set for the KID checkpoint score, so it must not contain images
+    the model trained on.
     """
     clear_directory(test_dir)
     files = list_images(train_dir)
@@ -373,8 +372,7 @@ cycle_gan = CycleGAN.CycleGAN(
     config={
         **cyc_cfg.__dict__,
         # `use_limiter` / `num_simulated_masks` live under `run:`, not
-        # `cyclegan:`. They used to be read off cyc_cfg and silently resolved
-        # to 0/absent, which made the whole section inert.
+        # `cyclegan:`, so they are merged in from CFG["run"] here.
         **CFG.get("run", {}),
         "dataset_root": DATA_ROOT,
         "config_yaml_path": CONFIG_PATH,   # <-- ADDED: enables copying config into Models/<run>/...
