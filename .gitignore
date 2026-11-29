@@ -103,3 +103,6 @@ LOCAL_NOTES.md
 # SyntheticSEM is a separate repository.
 # This entry is a safety net in case a stray copy ever reappears here.
 SyntheticSEM/
+
+# Working summary (kept locally, not published)
+repo_summary.md
