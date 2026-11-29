@@ -12,7 +12,7 @@ build/
 .eggs/
 
 # ============================================================
-# Local agent/editor state
+# Local editor state
 # ============================================================
 .codex
 .vs/
@@ -100,6 +100,6 @@ LOCAL_NOTES.md
 # Shell scripts are machine-specific launchers, kept local
 *.sh
 
-# SyntheticSEM lives in its own repo at C:\Repos\SyntheticSEM now.
+# SyntheticSEM is a separate repository.
 # This entry is a safety net in case a stray copy ever reappears here.
 SyntheticSEM/

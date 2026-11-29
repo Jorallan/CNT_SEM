@@ -7,7 +7,7 @@ Single-script nnU-Net v2 inference runner for CNT_SEM *LINES* task.
 - Sets nnU-Net env vars internally (no shell $env needed).
 - Stages input SEM images into a temporary nnU-Net input folder:
     case00000_0000.png, case00001_0000.png, ...
-- Runs: nnUNetv2_predict (works in Windows venv and Linux/conda on HPC)
+- Runs: nnUNetv2_predict (works in a Windows venv and in Linux/conda)
 - Post-processes into:
     preds_raw/              (label maps exactly as written by nnU-Net)
     preds_vis_mask_255/     (0/255 masks for viewing)
@@ -48,8 +48,6 @@ from PIL import Image
 THIS_DIR = Path(__file__).resolve().parent
 ADAPTIVE_DIR = THIS_DIR
 ROOT_DIR = (ADAPTIVE_DIR / ".." / "..").resolve()  # CNT_SEM root
-# If needed:
-# ROOT_DIR = Path(r"C:\Repos\4_SEM_tools\CNT_SEM").resolve()
 
 
 # =============================================================================
@@ -561,7 +559,7 @@ def main() -> None:
         shutil.rmtree(preds_raw, ignore_errors=True)
     ensure_dir(preds_raw)
 
-    # nnU-Net env vars (critical on HPC/conda and local)
+    # nnU-Net env vars (required in both conda and venv setups)
     env = dict(os.environ)
     env["nnUNet_raw"] = str(nnunet_raw)
     env["nnUNet_preprocessed"] = str(nnunet_pre)

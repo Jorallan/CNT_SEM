@@ -1,6 +1,5 @@
 # =========================
 # CycleGAN-only config
-# Location: C:\Repos\4_SEM_tools\CNT_SEM\CycleGAN\h5\config.yaml
 # =========================
 
 # -----------------------------------------------------------------------------
@@ -82,7 +81,7 @@ cyclegan:
   cyclegan_topk_k: 5
 
   # Checkpoint realism score. These are the default full-score settings now that
-  # Inception weights are cached on the cluster.
+  # Inception weights are cached locally.
   num_score_img: 20
   score_every: 1
   kid_subsets: 10
