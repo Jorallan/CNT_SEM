@@ -13,62 +13,69 @@ The repository is organised by workflow, not as an installable package. Every sc
 | `UNet/` | Line segmentation: `local/` (Keras on PyTorch), `library/` (segmentation_models_pytorch), `adaptive/` (nnU-Net v2), `comparison.py`. |
 | `FiberAnnotator/` | Tk tool for manually annotating fibres; its output is the calibration ground truth. See [FiberAnnotator/README.md](FiberAnnotator/README.md). |
 | `tools/calibration/` | Measures how close synthetic masks are to real annotations and scores predictions. See [tools/calibration/README.md](tools/calibration/README.md). |
+| `tests/` | Fast smoke tests (imports, `--help`, network builders). |
 | `Datasets/` | Data root (raw, intermediate, processed). Not in the repository; create it locally. |
 
-## Requirements and install
+The repository is organised by workflow, not as an installable package. Every script is run from the repository root.
 
-Python 3 with a GPU for training (inference also runs on CPU). Dependencies are installed per workflow:
+## Install
+
+Python 3.10 or newer; a GPU for training (inference also runs on CPU).
 
 ```bash
-pip install -r CycleGAN/requirements.txt        # CycleGAN and the shared tools
-pip install -r UNet/library/requirements.txt    # UNet/library
-pip install nnunetv2                            # UNet/adaptive
+pip install -r requirements.txt                 # core: tools, calibration, CycleGAN, UNet/local
+pip install -r UNet/library/requirements.txt    # UNet/library (segmentation_models_pytorch)
+pip install -r UNet/adaptive/requirements.txt   # UNet/adaptive (nnU-Net v2)
+pip install -r requirements-dev.txt             # core + pytest
 ```
 
-`UNet/local` and the CycleGAN code use Keras 3 with `KERAS_BACKEND=torch`. FiberAnnotator has its own `environment.yml`.
+`CycleGAN/requirements.txt` holds the pinned versions used for CycleGAN training. `UNet/local` and the CycleGAN code use Keras 3 with `KERAS_BACKEND=torch`. FiberAnnotator has its own `environment.yml`.
 
-## Inputs and outputs
+## Quick start
 
-Everything lives under `Datasets/` in the repository root (ignored by git):
+Everything lives under `Datasets/` in the repository root (ignored by git): `raw/sem/<set>/` real SEM images, `raw/masks/<set>/` generated masks (`merge_full`, `merge_lines`, ...), `nn_UNet_training/<set>/` synthetic SEM and mask pairs, `processed/` annotations, calibration reports and inference output. Default folder names are set at the top of each script or in its `config.yaml` / `config.json`. Each script prints its options with `--help`.
 
-- `raw/sem/<set>/`: real SEM images; `raw/masks/<set>/`: generated masks (`merge_full`, `merge_lines`, ...).
-- `nn_UNet_training/<set>/`: synthetic SEM and mask pairs for training.
-- `processed/`: annotations, calibration reports and inference output.
-
-Default folder names are set at the top of each script or in its `config.yaml` / `config.json`; most can be overridden on the command line.
-
-## How to run
+**1. Mask generator**: synthetic line masks.
 
 ```bash
-# 1. Generate synthetic masks (writes Datasets/raw/masks/1p66micron_cal/...)
 python tools/generate_unet_orientation_training_data.py --preset fov_1p66 --output 1p66micron_cal --n 60 --seed 2026
+```
 
-# 2. Train the CycleGAN on real SEM + masks, then render masks as synthetic SEM
+**2. CycleGAN**: train on real SEM + masks, then render masks as synthetic SEM.
+
+```bash
 python CycleGAN/h5/run_CycleGAN.py
-python CycleGAN/h5/CycleGAN_B2A.py --mask-dir Datasets/raw/masks/1p66micron_cal/merge_full     --out-dir Datasets/nn_UNet_training/1p66_cal/sem --model CycleGAN/Models/<run>/final.weights.h5
+python CycleGAN/h5/CycleGAN_B2A.py --mask-dir Datasets/raw/masks/1p66micron_cal/merge_full --out-dir Datasets/nn_UNet_training/1p66_cal/sem --model CycleGAN/Models/<run>/final.weights.h5
+```
 
-# 3. Train a segmentation model on the synthetic pairs, then predict on real SEM
-python UNet/adaptive/train_nnunet_lines.py                     # nnU-Net v2 (adaptive)
+**3. Segmentation models**: train on the synthetic pairs, then predict on real SEM.
+
+```bash
+python UNet/adaptive/train_nnunet_lines.py                      # nnU-Net v2 (adaptive)
 python UNet/adaptive/inference_nnunet_lines.py --input-dir <sem_dir> --device cuda
 python UNet/library/train_UNet.py && python UNet/library/infer_UNet.py --input-dir <sem_dir>
-python UNet/local/train_UNet.py --model unetpp && python UNet/local/infer_UNet.py --model unetpp
+python UNet/local/train_UNet.py --image-dir <synthetic_sem_dir> --model unetpp
+python UNet/local/infer_UNet.py --model unetpp
+```
 
-# 4. Compare models on one image / score against manual annotations
-python UNet/comparison.py --help                               # side-by-side overlays of the three UNet branches
+Training configuration: `UNet/library/config.json` (library models; set `paths.image_dir` to your synthetic SEM folder), constants at the top of `UNet/adaptive/train_nnunet_lines.py` (nnU-Net), `--model unet|unetpp` (local). Inference scripts pick the newest run automatically unless `--run`, `--run-dir`, `--checkpoint` or `--model-path` is given.
+
+**4. Compare and calibrate**
+
+```bash
+python UNet/comparison.py --local-run <run> --library-run <run> --adaptive-run <run>   # side-by-side overlays of the three branches
 python tools/calibration/score_all_annotated.py --help
+```
 
-# Annotate images by hand (images go in Datasets/processed/annotator/)
+**5. Annotate by hand** (images go in `Datasets/processed/annotator/`)
+
+```bash
 python FiberAnnotator/FiberAnnotator.py
 ```
 
-Training configuration: `UNet/library/config.json` (library models), constants at the top of
-`UNet/adaptive/train_nnunet_lines.py` (nnU-Net), `--model unet|unetpp` (local). Inference scripts pick
-the newest run automatically unless `--run`, `--run-dir`, `--checkpoint` or `--model-path` is given.
-`tools/calibration/` scripts each print their options with `--help`.
-
 ### Run folders are command-line arguments
 
-Scripts that need a trained run or a data folder take it as an argument instead of a built-in, dated default (run folders and data live under `Datasets/` and `UNet/*/runs`, which are not in the repository). `--help` lists every option.
+Scripts that need a trained run or a data folder take it as an argument instead of a built-in, dated default (run folders and data live under `Datasets/` and `UNet/*/runs`, which are not in the repository).
 
 | Script | Arguments |
 |---|---|
@@ -79,8 +86,6 @@ Scripts that need a trained run or a data folder take it as an argument instead 
 | `CycleGAN/keras/CycleGAN_B2A.py` | `--model-path CycleGAN/Models/<run>/latest.keras` (required), `--mask-dir`, `--out-dir` |
 | `tools/postprocess_masks.py` | `--mask-dir`, `--sem-dir` (required), `--out-root` (default: `postproc` next to `--mask-dir`) |
 | `tools/mask_edit.py` | `--gray`, `--mask` (required), `--output` (default: `<mask>_edited.<ext>` next to the mask) |
-
-`UNet/library/config.json` keeps `paths.image_dir` for library training; set it to your own synthetic SEM folder before training.
 
 ### Cluster (SLURM)
 
@@ -93,8 +98,12 @@ sbatch UNet/local/train_UNet.slurm unetpp
 
 ## Tests
 
-There is no automated test suite. As a smoke check, `python -m compileall -q .` confirms every script parses.
-`FiberAnnotator/tools/demo_drag_and_drop.py` is an interactive Tk demo, not a test.
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+`pytest.ini` restricts collection to `tests/` (about 15 s on CPU): every importable module imports, every command-line script answers `--help`, and the UNet / UNet++ / CycleGAN generator builders run a forward pass on a 64x64 input. Tests that need Keras, PyTorch or `segmentation_models_pytorch` are skipped when those are not installed. `CycleGAN/h5/run_CycleGAN.py` starts training when imported and `FiberAnnotator/tools/demo_drag_and_drop.py` is an interactive Tk demo; neither is imported by the tests. `python -m compileall -q .` is a further syntax check.
 
 ## Connection to the SEM-to-DEM pipeline
 
