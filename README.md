@@ -78,7 +78,7 @@ sbatch UNet/local/train_UNet.slurm unetpp
 ## Tests
 
 There is no automated test suite. As a smoke check, `python -m compileall -q .` confirms every script parses.
-`FiberAnnotator/tools/test_drag_and_drop.py` is an interactive Tk demo, not a test; do not collect it with pytest.
+`FiberAnnotator/tools/demo_drag_and_drop.py` is an interactive Tk demo, not a test.
 
 ## Connection to the SEM-to-DEM pipeline
 
