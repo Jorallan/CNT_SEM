@@ -15,6 +15,7 @@
 # - SEM matching is filename-based (same stem preferred). Fallback tries simple stem matching.
 # - Spur pruning may remove real short CNT fragments if set too aggressively.
 
+import argparse
 import os
 from pathlib import Path
 import cv2
@@ -36,12 +37,13 @@ from common_io import IMAGE_EXTS, REPO_ROOT, imread_any as read_image_any, imwri
 # USER SETTINGS (EDIT THESE)
 # =============================================================================
 
-# Input folders
-MASK_DIR = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-02-23_12-02-07" / "preds_vis_mask_255")
-SEM_DIR  = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-02-23_12-02-07" / "nnunet_input")
-
-# Output root
-OUT_ROOT = str(REPO_ROOT / "Datasets" / "processed" / "cyclegan" / "sem_nnUNet_pred" / "nnunet_infer_2026-02-23_12-02-07" / "postproc")
+# Input/output folders are command-line arguments (see parse_args):
+#   --mask-dir  folder with the 0/255 prediction masks      (required)
+#   --sem-dir   folder with the matching SEM images         (required)
+#   --out-root  output root (default: <mask-dir parent>/postproc)
+MASK_DIR = None
+SEM_DIR = None
+OUT_ROOT = None
 
 # File extensions to scan
 IMG_EXTS = IMAGE_EXTS
@@ -315,10 +317,22 @@ def find_matching_sem(mask_path: Path, sem_index: dict):
 # MAIN
 # =============================================================================
 
+def parse_args():
+    ap = argparse.ArgumentParser(
+        description="Post-process binary CNT masks: smooth, thin, extract axes, save overlays on the SEM images."
+    )
+    ap.add_argument("--mask-dir", required=True, help="Folder with the binary prediction masks (0/255).")
+    ap.add_argument("--sem-dir", required=True, help="Folder with the matching SEM images.")
+    ap.add_argument("--out-root", default=None,
+                    help="Output root. Default: a 'postproc' folder next to --mask-dir.")
+    return ap.parse_args()
+
+
 def main():
-    mask_dir = Path(MASK_DIR)
-    sem_dir = Path(SEM_DIR)
-    out_root = Path(OUT_ROOT)
+    args = parse_args()
+    mask_dir = Path(args.mask_dir)
+    sem_dir = Path(args.sem_dir)
+    out_root = Path(args.out_root) if args.out_root else mask_dir.parent / "postproc"
 
     if not mask_dir.exists():
         raise FileNotFoundError(f"MASK_DIR not found: {mask_dir}")

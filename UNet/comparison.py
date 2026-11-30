@@ -44,10 +44,8 @@ DEFAULT_IMAGES = [
     ROOT_DIR / "Datasets/raw/sem/corrected_2/sem_full_00001.tif",
 ]
 
-# Each value can be either an absolute path or just the run/date folder name.
-DEFAULT_ADAPTIVE_RUN = ROOT_DIR / "UNet/adaptive/2026-04-21_00-15-55"
-DEFAULT_LIBRARY_RUN = ROOT_DIR / "UNet/library/runs/2026-04-21_10-23-02_unetplusplus_resnet50"
-DEFAULT_LOCAL_RUN = ROOT_DIR / "UNet/local/models_UNetPP_lines/2026-04-20_20-19-05_unetpp_lines"
+# The three model runs are passed with --local-run, --library-run and
+# --adaptive-run (an absolute path or just the run folder name).
 
 DEFAULT_OUTPUT_DIR = ROOT_DIR / "UNet/comparisons"
 
@@ -409,9 +407,18 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="SEM image to compare. Can be passed multiple times.",
     )
-    parser.add_argument("--local-run", default=str(DEFAULT_LOCAL_RUN), help="Local run path or run folder name.")
-    parser.add_argument("--library-run", default=str(DEFAULT_LIBRARY_RUN), help="Library run path or run folder name.")
-    parser.add_argument("--adaptive-run", default=str(DEFAULT_ADAPTIVE_RUN), help="Adaptive run path or run folder name.")
+    parser.add_argument(
+        "--local-run", required=True,
+        help="Local run path or run folder name under UNet/local/models_UNetPP_lines.",
+    )
+    parser.add_argument(
+        "--library-run", required=True,
+        help="Library run path or run folder name under UNet/library/runs.",
+    )
+    parser.add_argument(
+        "--adaptive-run", required=True,
+        help="Adaptive (nnU-Net) run path or run folder name under UNet/adaptive.",
+    )
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output root for comparison folders.")
     parser.add_argument(
         "--adaptive-device",

@@ -19,14 +19,7 @@ ROOT_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", ".."))
 # This is the model used when you do not pass `--model ...` on the CLI.
 DEFAULT_MODEL = "unetpp"
 
-# Default training pair when you do not pass `--image-dir` / `--mask-dir`.
-DEFAULT_REL_IMAGE_DIR = os.path.join(
-    "Datasets",
-    "processed",
-    "cyclegan",
-    "Synthetic SEM",
-    "2026-03-03_23-47-38_2086",
-)
+# `--image-dir` is required. `--mask-dir` defaults to this folder.
 DEFAULT_REL_MASK_DIR = os.path.join(
     "Datasets",
     "raw",
@@ -77,7 +70,7 @@ def parse_args():
     )
     parser.add_argument(
         "--image-dir",
-        default=DEFAULT_REL_IMAGE_DIR,
+        required=True,
         help="Repo-relative or absolute directory with input SEM images.",
     )
     parser.add_argument(

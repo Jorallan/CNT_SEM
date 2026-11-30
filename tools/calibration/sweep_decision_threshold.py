@@ -26,7 +26,7 @@ baseline on the raw SEM for reference.
 
 Usage:
     python tools/calibration/sweep_decision_threshold.py \
-        --run-dir UNet/adaptive/2026-05-07_16-03-55 \
+        --run-dir UNet/adaptive/<run_folder> \
         --out Datasets/processed/validation/threshold_sweep
 
 Author: Oday Allan
@@ -127,7 +127,7 @@ def predict_probabilities(run_dir: Path, sem_path: Path, out_dir: Path) -> np.nd
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--run-dir", default="UNet/adaptive/2026-05-07_16-03-55")
+    ap.add_argument("--run-dir", required=True, help="nnU-Net run folder, e.g. UNet/adaptive/<run_folder>")
     ap.add_argument("--sem", default=str(DEFAULT_SEM))
     ap.add_argument("--out", default="Datasets/processed/validation/threshold_sweep")
     ap.add_argument("--prob-npy", default=None, help="Reuse a cached probability map")

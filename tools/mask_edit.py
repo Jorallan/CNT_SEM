@@ -7,7 +7,7 @@ Dependencies:
     pip install opencv-python numpy
 
 Run:
-    python mask_edit.py
+    python tools/mask_edit.py --gray <sem_or_background_image> --mask <mask_to_edit> [--output <edited_mask>]
 
 Main controls
 -------------
@@ -35,7 +35,9 @@ General:
 - 0 or F         : reset zoom/pan
 """
 
+import argparse
 import sys
+from pathlib import Path
 from typing import List, Tuple, Optional
 
 import cv2
@@ -47,9 +49,13 @@ from common_io import REPO_ROOT, imread_any, imwrite_any, to_gray_u8 as common_t
 # =============================================================================
 # USER-EDITABLE SETTINGS
 # =============================================================================
-GRAY_PATH =        str(REPO_ROOT / "Datasets" / "raw" / "nn_UNet" / "set3" / "2026-04-30_15-44-43_1p66" / "sem_full_00003_1p66_mask255.png")
-MASK_PATH =        str(REPO_ROOT / "Datasets" / "raw" / "nn_UNet" / "set3" / "masks" / "sem_full_00003_1p66_mask255.png")
-OUTPUT_MASK_PATH = str(REPO_ROOT / "Datasets" / "raw" / "nn_UNet" / "set3" / "sem_full_00003_1p66_mask255.png")
+# The three paths are set from the command line in main():
+#   --gray    grayscale image shown under the mask   (required)
+#   --mask    mask to edit                           (required)
+#   --output  where "S" saves (default: <mask>_edited.<ext> next to the mask)
+GRAY_PATH = None
+MASK_PATH = None
+OUTPUT_MASK_PATH = None
 
 OVERLAY_ALPHA = 0.45
 MASK_COLOR_BGR = (0, 0, 255)
@@ -570,8 +576,26 @@ def handle_key(key: int) -> str:
 # =============================================================================
 # MAIN
 # =============================================================================
+def parse_args():
+    ap = argparse.ArgumentParser(description="Interactive binary mask editor (OpenCV GUI).")
+    ap.add_argument("--gray", required=True, help="Grayscale (SEM) image shown under the mask.")
+    ap.add_argument("--mask", required=True, help="Mask image to edit.")
+    ap.add_argument("--output", default=None,
+                    help="Where to save the edited mask. Default: <mask>_edited.<ext> next to the mask.")
+    return ap.parse_args()
+
+
 def main():
-    global gray_u8, mask_bool
+    global gray_u8, mask_bool, GRAY_PATH, MASK_PATH, OUTPUT_MASK_PATH
+
+    args = parse_args()
+    GRAY_PATH = args.gray
+    MASK_PATH = args.mask
+    if args.output:
+        OUTPUT_MASK_PATH = args.output
+    else:
+        mask_p = Path(args.mask)
+        OUTPUT_MASK_PATH = str(mask_p.with_name(mask_p.stem + "_edited" + mask_p.suffix))
 
     gray_u8 = load_gray_u8(GRAY_PATH)
     mask_bool = load_mask_bool(MASK_PATH, gray_u8.shape)

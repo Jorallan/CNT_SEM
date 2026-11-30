@@ -1,12 +1,9 @@
 # CycleGan_B2A.py
 """
-Hard-coded B → A inference (masks → SEM) using CycleGAN_Inference.
-No config.yaml. No CLI arguments.
+B → A inference (masks → SEM) using CycleGAN_Inference.
+No config.yaml; paths come from the command line:
 
-You only need to adjust:
-    MASK_DIR
-    OUT_DIR
-    MODEL_PATH
+    python CycleGAN/keras/CycleGAN_B2A.py --model-path CycleGAN/Models/<run>/latest.keras [--mask-dir <masks>] [--out-dir <output>]
 
 This script will:
     - load your CycleGAN checkpoint
@@ -15,6 +12,7 @@ This script will:
     - save them in OUT_DIR
 """
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -38,42 +36,44 @@ if CYCLEGAN_ROOT not in sys.path:
     sys.path.insert(0, CYCLEGAN_ROOT)
 
 # -------------------------------------------------------------------------
-# Import inference helper
+# Paths (command-line arguments; the defaults below apply to the two folders)
 # -------------------------------------------------------------------------
-try:
-    from CycleGAN_Inference import cyclegan_infer_folder
-except Exception:
-    print("ERROR: Could not import CycleGAN_Inference.cyclegan_infer_folder")
-    print("Check that CycleGAN_Inference.py exists in CycleGAN/keras")
-    raise
-
-# -------------------------------------------------------------------------
-# HARD-CODE YOUR PATHS HERE
-# -------------------------------------------------------------------------
-
 # 1) INPUT B-domain masks
-MASK_DIR = os.path.join(
+DEFAULT_MASK_DIR = os.path.join(
     CNT_SEM_ROOT,
     "Datasets", "raw", "masks", "unet_orientation_7", "merge_full"
 )
 
 # 2) OUTPUT A-domain SEM-like images
-OUT_DIR = os.path.join(
+DEFAULT_OUT_DIR = os.path.join(
     CNT_SEM_ROOT,
     "Datasets", "processed", "cyclegan", "Synthetic SEM", "keras_test"
 )
 
-# 3) MODEL CHECKPOINT (use model.keras or a specific ckpt)
-MODEL_PATH = os.path.join(
-    CYCLEGAN_ROOT,
-    "Models", "2026-02-21_11-53-29",
-    "latest.keras"
-)
+# 3) MODEL CHECKPOINT (model.keras, latest.keras or a specific checkpoint): required.
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(description="CycleGAN B -> A inference (masks -> synthetic SEM), keras checkpoints.")
+    ap.add_argument("--model-path", required=True, help="Path to the .keras checkpoint, e.g. CycleGAN/Models/<run>/latest.keras.")
+    ap.add_argument("--mask-dir", default=DEFAULT_MASK_DIR, help="Folder with the B-domain masks.")
+    ap.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Folder for the generated SEM-like images.")
+    return ap.parse_args()
+
 
 # -------------------------------------------------------------------------
 # MAIN INFERENCE FUNCTION
 # -------------------------------------------------------------------------
 def main():
+    args = parse_args()
+    MASK_DIR, OUT_DIR, MODEL_PATH = args.mask_dir, args.out_dir, args.model_path
+
+    try:
+        from CycleGAN_Inference import cyclegan_infer_folder
+    except Exception:
+        print("ERROR: Could not import CycleGAN_Inference.cyclegan_infer_folder")
+        print("Check that CycleGAN_Inference.py exists in CycleGAN/keras")
+        raise
 
     print("----------------------------------------")
     print("    Hard-coded CycleGAN B -> A inference")

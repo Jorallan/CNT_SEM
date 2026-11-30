@@ -10,6 +10,8 @@ from conftest import ROOT
 SCRIPTS = [
     "tools/SemImagesProcessing.py",
     "tools/generate_unet_orientation_training_data.py",
+    "tools/mask_edit.py",
+    "tools/postprocess_masks.py",
     "tools/preview.py",
     "tools/stage_real_pairs.py",
     "tools/calibration/check_polarity.py",
@@ -26,6 +28,7 @@ SCRIPTS = [
     "UNet/adaptive/train_nnunet_lines.py",
     "UNet/adaptive/inference_nnunet_lines.py",
     "CycleGAN/h5/CycleGAN_B2A.py",
+    "CycleGAN/keras/CycleGAN_B2A.py",
     "CycleGAN/h5/CycleGAN_Inf_h5.py",
     "CycleGAN/keras/CycleGAN_Inference.py",
     "CycleGAN/keras/run_CycleGAN.py",

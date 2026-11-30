@@ -66,6 +66,22 @@ Training configuration: `UNet/library/config.json` (library models), constants a
 the newest run automatically unless `--run`, `--run-dir`, `--checkpoint` or `--model-path` is given.
 `tools/calibration/` scripts each print their options with `--help`.
 
+### Run folders are command-line arguments
+
+Scripts that need a trained run or a data folder take it as an argument instead of a built-in, dated default (run folders and data live under `Datasets/` and `UNet/*/runs`, which are not in the repository). `--help` lists every option.
+
+| Script | Arguments |
+|---|---|
+| `UNet/comparison.py` | `--local-run`, `--library-run`, `--adaptive-run` (all required; absolute path or run folder name), optional `--image`, `--output-dir` |
+| `UNet/library/infer_UNet.py` | optional `--run` (default: newest run under `UNet/library/runs`), `--input-dir`, `--output-dir` (default from `config.json`: `Datasets/processed/unet/sem_libunet_pred`) |
+| `UNet/local/train_UNet.py` | `--image-dir` (required); `--mask-dir` defaults to `Datasets/raw/masks/unet_orientation_7/merge_lines` |
+| `tools/calibration/sweep_decision_threshold.py` | `--run-dir UNet/adaptive/<run_folder>` (required) |
+| `CycleGAN/keras/CycleGAN_B2A.py` | `--model-path CycleGAN/Models/<run>/latest.keras` (required), `--mask-dir`, `--out-dir` |
+| `tools/postprocess_masks.py` | `--mask-dir`, `--sem-dir` (required), `--out-root` (default: `postproc` next to `--mask-dir`) |
+| `tools/mask_edit.py` | `--gray`, `--mask` (required), `--output` (default: `<mask>_edited.<ext>` next to the mask) |
+
+`UNet/library/config.json` keeps `paths.image_dir` for library training; set it to your own synthetic SEM folder before training.
+
 ### Cluster (SLURM)
 
 `UNet/*/train_*.slurm` are job scripts. Submit them from the repository root, after creating the log folder; the partition, module and conda-environment lines are site specific and need adapting:
