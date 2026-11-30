@@ -50,11 +50,6 @@ tiling:
   tile_size: [512, 512]                  # [H,W]. Must match training and inference.
   sanitize_tile_size: false              # If true, resize datasets to tile_size (nearest).
 
-modes:
-  train_mode: "fresh"                    # "fresh" or "resume".
-  resume_run_dir: ""                     # If empty: pick latest Models/<run>/.
-  resume_ckpt: ""                        # If empty: latest.weights.h5 then model.weights.h5.
-
 run:
   use_limiter: true                      # Cap steps_per_epoch using num_simulated_masks.
   num_simulated_masks: 100               # Effective steps ~ ceil(num_simulated_masks / batch_size).
