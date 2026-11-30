@@ -15,19 +15,14 @@ This repository holds a tool for the easy annotation of fibers, as used in the f
    * [Citation](#citation)
 
 ## Setup
-1. Install [conda](https://conda.io/en/latest/miniconda.html).
-2. Open a command line.
-3. Clone this repository: `git clone https://github.com/maxfrei750/FiberAnnotator.git`
-4. Change into the folder of the repository: `cd FiberAnnotator`
-5. Create a new conda environment: 
-`conda env create --file environment.yml`
-6. Change the `IMAGE_GLOB` constant in `FiberAnnotator.py`, to a regular expression that matches the images that you want to annotate.
-8. Activate the conda environment: `activate FiberAnnotator`
-9. Run the annotation tool: `python3 FiberAnnotator.py`
+This folder is a modified copy of the original FiberAnnotator, kept inside the CNT_SEM repository (original: https://github.com/maxfrei750/FiberAnnotator).
+
+1. Install [conda](https://conda.io/en/latest/miniconda.html) (or any Python 3 with Tk).
+2. Create the environment: `conda env create --file FiberAnnotator/environment.yml`, then `conda activate FiberAnnotator`.
+3. Put the images to annotate in `Datasets/processed/annotator/` (repository root). `IMAGE_GLOB` and the other paths are set at the top of `FiberAnnotator.py`.
+4. Run it from the repository root: `python FiberAnnotator/FiberAnnotator.py`
 
 ## Usage
-
-![Annotation](./assets/annotation.gif)
 
 * <kbd>Left Click</kbd>: place keypoint/select keypoint
 * <kbd>Right Click</kbd>: delete last keypoint
