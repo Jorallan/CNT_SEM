@@ -1,0 +1,5 @@
+# nnU-Net v2 workflow (UNet/adaptive, tools/calibration/sweep_decision_threshold.py, UNet/comparison.py).
+nnunetv2>=2
+torch>=2.3
+Pillow>=10
+numpy>=1.26

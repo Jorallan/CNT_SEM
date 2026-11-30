@@ -1,0 +1,19 @@
+# Core dependencies for tools/, tools/calibration/, CycleGAN/, UNet/local and the tests.
+# Lower bounds only; the code was last run with numpy 2.4, torch 2.5, keras 3.12, scikit-image 0.25.
+# Per-workflow extras: UNet/library/requirements.txt, UNet/adaptive/requirements.txt,
+# CycleGAN/requirements.txt (the pinned versions used for CycleGAN training).
+numpy>=1.26
+scipy>=1.11
+scikit-image>=0.22
+opencv-python>=4.8
+Pillow>=10
+matplotlib>=3.8
+PyYAML>=6
+tqdm>=4.66
+torch>=2.3
+keras>=3.5            # run with KERAS_BACKEND=torch
+
+# Optional
+# tensorflow>=2.16    # only when KERAS_BACKEND=tensorflow
+# torchmetrics[image]>=1.2   # CycleGAN realism score (KID)
+# ruamel.yaml   # alternative YAML loader in tools/extract_cyclegan_configs.py
