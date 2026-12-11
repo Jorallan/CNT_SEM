@@ -62,14 +62,17 @@ IMG_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
 
 def timestamp() -> str:
+    """Current local time as YYYY-MM-DD_HH-MM-SS, used for output folder names."""
     return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
 
 
 def ensure_dir(path: Path) -> None:
+    """Create `path` (and parents) if it does not exist."""
     path.mkdir(parents=True, exist_ok=True)
 
 
 def abs_from_root(path_str: str | Path) -> Path:
+    """Resolve a path against the repository root unless it is already absolute."""
     path = Path(path_str)
     return path if path.is_absolute() else (ROOT_DIR / path).resolve()
 
@@ -91,6 +94,7 @@ def resolve_run_path(model_type: str, run: str | Path) -> Path:
 
 
 def load_sem_u8(path: Path) -> np.ndarray:
+    """Load an image as grayscale, min-max stretch it and return uint8 (all zeros for a flat image)."""
     arr = np.asarray(Image.open(path).convert("L"), dtype=np.float32)
     mn, mx = float(arr.min()), float(arr.max())
     if mx <= mn:
@@ -100,10 +104,12 @@ def load_sem_u8(path: Path) -> np.ndarray:
 
 
 def save_mask(mask: np.ndarray, path: Path) -> None:
+    """Save a boolean/numeric mask as an 8-bit PNG with values 0 and 255."""
     Image.fromarray((mask > 0).astype(np.uint8) * 255).save(path)
 
 
 def resize_mask_to_image(mask: np.ndarray, image_hw: Tuple[int, int]) -> np.ndarray:
+    """Nearest-neighbour resize a mask to `image_hw` = (height, width) and return it as a boolean array."""
     if mask.shape == image_hw:
         return mask
     target_h, target_w = image_hw
@@ -115,6 +121,7 @@ def resize_mask_to_image(mask: np.ndarray, image_hw: Tuple[int, int]) -> np.ndar
 
 
 def make_overlay(image_u8: np.ndarray, mask: np.ndarray) -> Image.Image:
+    """Blend the mask over the grayscale image in the overlay colour and return an RGB PIL image."""
     mask_bool = resize_mask_to_image(mask, image_u8.shape).astype(bool)
     rgb = np.stack([image_u8, image_u8, image_u8], axis=-1).astype(np.float32)
     color = np.asarray(OVERLAY_COLOR, dtype=np.float32).reshape(1, 1, 3)
@@ -123,6 +130,7 @@ def make_overlay(image_u8: np.ndarray, mask: np.ndarray) -> Image.Image:
 
 
 def draw_title(image: Image.Image, title: str, title_h: int = 48) -> Image.Image:
+    """Return the image on a dark canvas with a title strip of height `title_h` above it."""
     canvas = Image.new("RGB", (image.width, image.height + title_h), (22, 22, 22))
     canvas.paste(image.convert("RGB"), (0, title_h))
     draw = ImageDraw.Draw(canvas)
@@ -135,6 +143,7 @@ def draw_title(image: Image.Image, title: str, title_h: int = 48) -> Image.Image
 
 
 def make_side_by_side(panels: List[Tuple[str, Image.Image]], out_path: Path) -> None:
+    """Place titled (label, image) panels next to each other and save the composite to `out_path`."""
     titled = [draw_title(image, title) for title, image in panels]
     height = max(image.height for image in titled)
     width = sum(image.width for image in titled)
@@ -147,6 +156,7 @@ def make_side_by_side(panels: List[Tuple[str, Image.Image]], out_path: Path) -> 
 
 
 def write_mapping_csv(rows: Iterable[Dict[str, str]], out_path: Path) -> None:
+    """Write a list of dict rows as CSV (columns from the first row); does nothing for an empty list."""
     rows = list(rows)
     if not rows:
         return
@@ -157,6 +167,11 @@ def write_mapping_csv(rows: Iterable[Dict[str, str]], out_path: Path) -> None:
 
 
 def predict_local(image_path: Path, run_dir: Path, out_dir: Path) -> np.ndarray:
+    """Segment one image with a UNet/local run (UNet++ Keras model) and return a boolean mask.
+
+    Uses the first of Checkpoint_Lowest_ValLoss.keras, model_last.keras, model.keras
+    in `run_dir`; inference runs on CPU without tiling at 512x512.
+    """
     local_dir = ROOT_DIR / "UNet/local"
     sys.path.insert(0, str(local_dir))
     try:
@@ -217,6 +232,11 @@ def predict_local(image_path: Path, run_dir: Path, out_dir: Path) -> np.ndarray:
 
 
 def predict_library(image_path: Path, run_dir: Path, out_dir: Path) -> np.ndarray:
+    """Segment one image with a UNet/library run (best.pt, else last.pt) and return a boolean mask.
+
+    The probability map (tiled inference) is saved as <stem>_raw.tif and thresholded
+    at the checkpoint's `inference.threshold`.
+    """
     library_dir = ROOT_DIR / "UNet/library"
     sys.path.insert(0, str(library_dir))
     try:
@@ -261,6 +281,7 @@ def predict_library(image_path: Path, run_dir: Path, out_dir: Path) -> np.ndarra
 
 
 def resolve_nnunet_cmd(cmd: str) -> List[str]:
+    """Return the command list for an nnU-Net executable: on PATH, or next to the running Python interpreter; raises if not found."""
     path = shutil.which(cmd)
     if path:
         return [cmd]
@@ -274,6 +295,7 @@ def resolve_nnunet_cmd(cmd: str) -> List[str]:
 
 
 def discover_nnunet_result(run_dir: Path) -> Tuple[int, str, str, str]:
+    """Read (dataset id, trainer, plans identifier, configuration) from the first nnUNet_results/Dataset*/<trainer>__<plans>__<config> folder of a run."""
     results_root = run_dir / "nnUNet_results"
     datasets = sorted(path for path in results_root.glob("Dataset*_*/") if path.is_dir())
     if not datasets:
@@ -295,6 +317,11 @@ def discover_nnunet_result(run_dir: Path) -> Tuple[int, str, str, str]:
 
 
 def predict_adaptive(image_path: Path, run_dir: Path, out_dir: Path, device: str) -> np.ndarray:
+    """Segment one image with an UNet/adaptive nnU-Net run (checkpoint_best.pth, fold all) and return a boolean mask.
+
+    Stages the image as case00000_0000.png and calls `nnUNetv2_predict` with the
+    run's own nnUNet_raw / nnUNet_preprocessed / nnUNet_results folders.
+    """
     dataset_id, trainer, plans, config = discover_nnunet_result(run_dir)
 
     adaptive_output = out_dir / "adaptive"
@@ -352,6 +379,11 @@ def compare_one_image(
     output_root: Path,
     adaptive_device: str,
 ) -> Path:
+    """Run the local, library and adaptive models on one SEM image and write the comparison into `output_root`/<stem>/.
+
+    Writes masks, overlays, prediction_summary.csv, comparison_config.json and
+    <stem>_comparison.png (the three overlays side by side); returns that PNG's path.
+    """
     image_u8 = load_sem_u8(image_path)
     image_out = output_root / image_path.stem
     ensure_dir(image_out)
@@ -400,6 +432,7 @@ def compare_one_image(
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the command line (--local-run, --library-run, --adaptive-run required; --image, --output-dir, --adaptive-device)."""
     parser = argparse.ArgumentParser(description="Compare local/library/adaptive UNet predictions.")
     parser.add_argument(
         "--image",
@@ -430,6 +463,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Compare the three UNet branches on the chosen images and print the paths of the comparison figures."""
     args = parse_args()
     images = [abs_from_root(path) for path in (args.image or DEFAULT_IMAGES)]
     local_run = resolve_run_path("local", args.local_run)

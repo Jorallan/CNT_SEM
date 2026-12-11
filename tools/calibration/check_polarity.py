@@ -60,6 +60,11 @@ def _is_binary(cell: np.ndarray, tol: float = 0.90) -> bool:
 
 
 def polarity_of_preview(path: str | Path, n_cols: int = 4) -> Optional[dict]:
+    """Measure mask-to-SEM contrast in a GANMonitor preview grid.
+
+    Finds (mask, generated SEM) cell pairs and returns a dict with n_pairs, mean_in, mean_out,
+    contrast (grey levels), correct (contrast > 0) and agreement; None if no pair is found.
+    """
     img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if img is None:
         return None
@@ -95,11 +100,13 @@ def polarity_of_preview(path: str | Path, n_cols: int = 4) -> Optional[dict]:
 
 
 def latest_preview(run_dir: str | Path) -> Optional[str]:
+    """Path of the newest `epoch_*.png` in `run_dir`, or None."""
     hits = sorted(glob.glob(os.path.join(str(run_dir), "epoch_*.png")))
     return hits[-1] if hits else None
 
 
 def main() -> None:
+    """Check the polarity of one preview, the latest preview of a run, or of all runs; the exit status is 1 if any is inverted."""
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("preview", nargs="?", help="Preview PNG, or a run dir with --latest")

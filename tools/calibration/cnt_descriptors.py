@@ -315,6 +315,7 @@ def contact_analysis_fast(iid: np.ndarray,
 # ---------------------------- Main extraction ----------------------------- #
 @dataclass
 class InstanceStats:
+    """Per-fibre descriptors: arc and end-to-end length (px), tortuosity, width and curvature statistics, kink, contact and endpoint counts."""
     id: int
     arc_len_px: float
     e2e_len_px: float
@@ -330,6 +331,7 @@ class InstanceStats:
 
 @dataclass
 class NetworkStats:
+    """Whole-image descriptors: area fraction, orientation tensor A2, free-end fraction and coordination numbers."""
     area_fraction: float
     A2: np.ndarray
     free_end_fraction: float
@@ -367,6 +369,11 @@ def _to_py(x):
 
 
 def analyze_npz(path: str, px_per_um: Optional[float] = None, show: bool = True, save_prefix: Optional[str] = None):
+    """Compute and optionally plot the instance and network descriptors of one rich-label NPZ.
+
+    Reads instance_id, fg, boundary, centerline, thickness and orient (H, W, 2). `px_per_um`
+    adds unit conversion; `save_prefix` writes the figures.
+    """
     data   = np.load(path)
     iid    = data["instance_id"].astype(np.uint16)
     fg     = data["fg"].astype(np.uint8)
@@ -593,7 +600,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("npz_path", help="Path to a single npz (cnt_net_XXXX.npz)")
     ap.add_argument("--px-per-um", type=float, default=None,
-                    help="Optional pixel/µm for unit conversion in your reports.")
+                    help="Optional pixel/µm for unit conversion in the reports.")
     ap.add_argument("--save-prefix", type=str, default=None,
                     help="If set, saves CSV/JSON + panels with this prefix.")
     ap.add_argument("--no-show", action="store_true",

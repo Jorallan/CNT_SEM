@@ -5,7 +5,7 @@ SemImagesProcessing.py
 Normalize SEM images to a common pixel scale using HFW parsed from filenames.
 
 Reads raw SEMs from:
-  Datasets/raw/sem/raw_2
+  Datasets/raw/sem/raw
 
 Writes full-resolution normalized TIFFs to:
   Datasets/raw/sem/corrected_2
@@ -53,6 +53,7 @@ def _to_float(s: str) -> float:
     return float(s.replace(",", "."))
 
 def parse_hfw_nm_from_name(name: str):
+    """Return the horizontal field width in nm parsed from a file name (a micrometre value matched by HFW_RE), or None."""
     m = HFW_RE.search(name)
     if not m:
         return None
@@ -61,6 +62,7 @@ def parse_hfw_nm_from_name(name: str):
 _HFW_META_RE = re.compile(r'HFW\s*=\s*([\d.]+[eE][+\-]?\d+|[\d.]+)')
 
 def parse_hfw_nm_from_metadata(path: str):
+    """Return the horizontal field width in nm from the TIFF metadata tag 34682 (value stored in m), or None if absent or unreadable."""
     try:
         from PIL import Image as _PILImage
         img = _PILImage.open(path)
@@ -92,6 +94,7 @@ def imread_anypath(path: str, flags=cv2.IMREAD_UNCHANGED):
     return imread_any(path, flags)
 
 def crop_bottom(img_gray: np.ndarray, frac: float) -> np.ndarray:
+    """Remove the bottom `frac` of the image height (SEM info bar); `frac <= 0` returns the image unchanged. 2-D array in, 2-D array out."""
     if frac <= 0.0:
         return img_gray
     h, w = img_gray.shape
@@ -100,6 +103,11 @@ def crop_bottom(img_gray: np.ndarray, frac: float) -> np.ndarray:
     return img_gray[:cut, :]
 
 def resize_to_ppnm(img_gray: np.ndarray, ppnm_cur: float, ppnm_ref: float):
+    """Rescale a 2-D image from `ppnm_cur` to `ppnm_ref` pixels per nm.
+
+    Returns (resized image, scale factor). Scale factors within 1e-3 of 1 leave
+    the image untouched; INTER_AREA is used to shrink and INTER_CUBIC to enlarge.
+    """
     s = float(ppnm_ref / max(ppnm_cur, 1e-12))
     if abs(s - 1.0) < 1e-3:
         return img_gray, 1.0
@@ -114,6 +122,7 @@ def resize_to_ppnm(img_gray: np.ndarray, ppnm_cur: float, ppnm_ref: float):
     return out, s
 
 def to_uint8_gray(img):
+    """Convert any OpenCV image to 2-D uint8 gray (wrapper around common_io.to_gray_u8); None if unsupported."""
     return common_to_gray_u8(img)
 
 def apply_clahe(img_gray: np.ndarray, clip_limit: float, tile_grid: int) -> np.ndarray:
@@ -124,6 +133,7 @@ def apply_clahe(img_gray: np.ndarray, clip_limit: float, tile_grid: int) -> np.n
     return clahe.apply(img_gray)
 
 def percentile_stretch_u8(img: np.ndarray, lo_pct: float = 0.5, hi_pct: float = 99.5) -> np.ndarray:
+    """Linearly stretch the [lo_pct, hi_pct] percentile range of `img` to 0..255 and return uint8."""
     arr = img.astype(np.float32)
     lo, hi = np.percentile(arr, [float(lo_pct), float(hi_pct)])
     if hi <= lo:
@@ -153,6 +163,11 @@ def flat_field_correct(img_gray: np.ndarray, sigma_px: float, strength: float) -
     return corrected
 
 def infer_reference_ppnm_from_hfw(indir: str, window_um=(5.0, 6.0)):
+    """Median pixels-per-nm of the images in `indir` whose HFW lies inside `window_um` (micrometres).
+
+    HFW comes from the file name or TIFF metadata; ppnm = image width in px / HFW in nm.
+    Falls back to all images with a known HFW, and returns None if there are none.
+    """
     ppnms_all, ppnms_ref = [], []
 
     for f in sorted(glob.glob(os.path.join(indir, "*"))):
@@ -195,6 +210,7 @@ def infer_reference_ppnm_from_hfw(indir: str, window_um=(5.0, 6.0)):
     return None
 
 def clean_dir(dirpath: str):
+    """Delete the files (not sub-folders) directly inside `dirpath`; a missing folder is ignored."""
     if not os.path.isdir(dirpath):
         return
     for g in glob.glob(os.path.join(dirpath, "*")):
@@ -205,6 +221,11 @@ def clean_dir(dirpath: str):
             pass
 
 def main():
+    """Normalise a folder of raw SEM TIFFs to a common pixel scale and write `sem_full_NNNNN.tif` files.
+
+    Steps per image: crop the info bar, optional CLAHE / flat-field correction,
+    rescale to the reference pixels-per-nm. Options are listed with `--help`.
+    """
     global INPUT_DIR_RAW, OUT_DIR_FULL, HFW_REF_UM_WINDOW, CLEAN_OUTPUT_DIR
 
     ap = argparse.ArgumentParser(description="Normalize SEM images to a common pixel scale.")

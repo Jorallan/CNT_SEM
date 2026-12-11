@@ -9,7 +9,7 @@ import random
 import glob
 import shutil
 import warnings
-import yaml  # <-- ADDED
+import yaml
 
 import HelperFunctions
 
@@ -61,6 +61,7 @@ def maybe_spectral_norm(layer, use_sn: bool):
 # Utilities for downsampling and Sobel
 # -------------------------
 def avg_pool2x(x, k=2):
+    """Average-pool a feature map by factor `k` (non-overlapping k x k windows)."""
     # Backend-agnostic average pooling by resizing with area-like behavior.
     # Keras ops resize uses bilinear; average pooling is closer but not always available in ops.
     # For stability, use explicit pooling layers where possible.
@@ -124,6 +125,13 @@ def torch_sobel_mag(x: torch.Tensor) -> torch.Tensor:
 # Main wrapper
 # -------------------------
 class CycleGAN:
+    """Trainer and inference wrapper for the mask <-> SEM CycleGAN (Keras 3, torch or TensorFlow backend).
+
+    Domain A is real SEM, domain B is binary masks; generator `gen_a` maps A -> B
+    and `gen_b` maps B -> A. Images are single-channel tiles scaled to [-1, 1]
+    (or [0, 1] with binary cross-entropy). Hyper-parameters come from the
+    `config` dict (the `cyclegan:` and `run:` sections of config.yaml).
+    """
     def __init__(
         self,
         root_dir="./",
@@ -135,11 +143,9 @@ class CycleGAN:
     ):
         self.config = config or {}
 
-        # OPTIONAL: allow caller to pass the original YAML path so we can copy it to run_dir
-        # Use either of these keys (pick one convention and stick to it in your launcher):
-        #   config["config_yaml_path"] = "/path/to/config.yaml"
-        #   config["config_yml"] = "/path/to/config.yaml"
-        self.config_yaml_path = self.config.get("config_yaml_path") or self.config.get("config_yml")  # <-- ADDED
+        # Optional: path of the source YAML, copied into the run folder when training starts.
+        # Accepted keys: config["config_yaml_path"] or config["config_yml"].
+        self.config_yaml_path = self.config.get("config_yaml_path") or self.config.get("config_yml")
 
         # -------------------------
         # Defaults
@@ -147,11 +153,9 @@ class CycleGAN:
         # Training
         self.batch_size = 1
         self.epochs = 50
-        # Steps-per-epoch limiter. Previously the `run:` config section was
-        # entirely inert: `use_limiter` appeared nowhere in the codebase and
-        # DataLoader.max_steps was never set by any caller. Without it,
-        # steps/epoch = max(len(trainA), len(trainB)), which now that the
-        # 100-sample DataLoader cap is gone would be ~340 instead of 100.
+        # Steps-per-epoch limiter (config `run:` section). Without it,
+        # steps/epoch = max(len(trainA), len(trainB)); with it, steps/epoch =
+        # ceil(num_simulated_masks / batch_size).
         self.use_limiter = True
         self.num_simulated_masks = 100
         # Gaussian instance noise on disc_b inputs (domain B is binary; see the
@@ -195,7 +199,7 @@ class CycleGAN:
         self.lambda_identity_b = 0.5
 
         # GAN loss type
-        # options: "lsgan" (your current MSE), "hinge"
+        # options: "lsgan" (MSE), "hinge"
         self.gan_loss = "lsgan"
 
         # R1 regularization (on real images)
@@ -257,7 +261,7 @@ class CycleGAN:
         # decay epoch after overrides
         self.decay_epoch = int(0.75 * self.epochs)
 
-        # Identity-vs-BCE constraint (your original restriction)
+        # Identity loss cannot be combined with the binary cross-entropy cycle loss
         assert not (
             self.use_binary_crossentropy
             and (self.lambda_identity_a > 0 or self.lambda_identity_b > 0)
@@ -331,7 +335,7 @@ class CycleGAN:
             self.train_b = HelperFunctions.get_image_file_paths_from_directory(os.path.join(base_data, "trainB"))
             self.test_b  = HelperFunctions.get_image_file_paths_from_directory(os.path.join(base_data, "testB"))
     # -------------------------
-    # NEW: config persistence helpers
+    # Config persistence helpers
     # -------------------------
     def _dump_effective_config_dict(self) -> dict:
         """
@@ -464,8 +468,7 @@ class CycleGAN:
         fa = (fake_a + 1.0) * 0.5
 
         if self.structural_blur_sigma > 0:
-            # Gaussian blur via depthwise conv approximation is messy in TF;
-            # simplest: skip blur unless you explicitly implement.
+            # Blur is not implemented in this TensorFlow path; the setting is ignored here.
             pass
 
         mb_edge = sobel_mag(mb)
@@ -507,8 +510,10 @@ class CycleGAN:
     # Create model
     # -------------------------
     def create_model(self):
-        # ... UNCHANGED ...
-        # (your create_model code remains exactly as you pasted)
+        """Build both generators, both discriminators (plus optional multi-scale ones) and the compiled CycleGanModel.
+
+        Stores them on `self` and returns the model.
+        """
         if self.use_binary_crossentropy:
             self.cycle_loss_fn_a = keras.losses.BinaryCrossentropy()
             self.cycle_loss_fn_b = keras.losses.MeanAbsoluteError()
@@ -634,6 +639,12 @@ class CycleGAN:
     # Training
     # -------------------------
     def start_training(self):
+        """Train from scratch for `epochs` epochs and write the run folder Models/<prefix>/.
+
+        Saves the config copies, top-k realism-score checkpoints, `latest.weights.h5`,
+        `model.weights.h5` (best), `training_log.csv` and `final.weights.h5`, and
+        preview images under <cyclegan_subdir>/images/<prefix>/. Returns the model.
+        """
         run_dir = os.path.join(self.model_dir, self.prefix)
         os.makedirs(run_dir, exist_ok=True)
 
@@ -642,8 +653,8 @@ class CycleGAN:
 
         self.decay_epoch = int(0.75 * self.epochs)
 
-        # --- ADDED: persist configs immediately (so you never lose them even if job crashes) ---
-        self._save_run_config_files(run_dir)  # <-- ADDED
+        # Persist the configs immediately so they survive a crashed job.
+        self._save_run_config_files(run_dir)
 
         # Load test and train sets
         self.test_a = self.load_images(self.test_a, scale_for_binary_crossentropy=False, invert=self.invert_images)
@@ -653,9 +664,7 @@ class CycleGAN:
             self.train_a = self.load_images(self.train_a, scale_for_binary_crossentropy=False, invert=self.invert_images)
             self.train_b = self.load_images(self.train_b, scale_for_binary_crossentropy=self.use_binary_crossentropy)
 
-        # max_a/max_b default to 100 and were never passed, so random.sample()
-        # permanently discarded 260 of the 360 mask tiles at construction and
-        # froze the surviving 100 for the whole run. Use everything.
+        # max_a / max_b = None: use every tile (the steps-per-epoch limiter is max_steps).
         self.data = DataLoader(
             self.train_a,
             self.train_b,
@@ -712,7 +721,7 @@ class CycleGAN:
         return self.model
 
     # -------------------------
-    # Inference (unchanged except subdir)
+    # Inference
     # -------------------------
     def run_inference(
         self,
@@ -725,6 +734,16 @@ class CycleGAN:
         manage_overlap_mode=2,
         use_gpu=False,
     ):
+        """Translate images with a trained generator and save them as 8-bit images.
+
+        Args: `files` is an image folder; `source_domain` selects the direction
+        ("a"/"sem" = SEM -> mask, "b"/"mask" = mask -> SEM); `model` is None (newest
+        run in the model folder), a weights path, or a built model. With
+        `tile_images` (or when the image size differs from the trained tile size) the
+        input is tiled, translated per tile and stitched with `min_overlap` /
+        `manage_overlap_mode`. Output is min-max scaled to 0-255 and written to
+        `output_directory` under the input file names.
+        """
         if self.model is None:
             self.model = self.create_model()
 
@@ -845,6 +864,7 @@ class CycleGAN:
 
     @staticmethod
     def load_images(image_list, scale_for_binary_crossentropy=False, invert=False):
+        """Load image files into float32 (N, H, W, 1), scaled to [-1, 1] (or [0, 1] for binary cross-entropy); `invert` flips the sign."""
         r = (0, 1) if scale_for_binary_crossentropy else (-1, 1)
         images = HelperFunctions.load_and_preprocess_images(
             input_dir_or_filelist=image_list,
@@ -858,9 +878,10 @@ class CycleGAN:
         return images
 
     # -------------------------
-    # Network architecture (mostly your original)
+    # Network architecture
     # -------------------------
     def residual_block(self, input_tensor, activation, kernel_size=(3, 3), strides=(1, 1), padding="valid", use_bias=False):
+        """ResNet block: two reflection-padded 3x3 convolutions with group norm and a skip connection."""
         dim = input_tensor.shape[-1]
         x = ReflectionPadding2D()(input_tensor)
         x = keras.layers.Conv2D(dim, kernel_size, strides=strides, kernel_initializer=self.kernel_init, padding=padding, use_bias=use_bias)(x)
@@ -874,6 +895,10 @@ class CycleGAN:
         return x
 
     def downsample(self, x, filters, activation, kernel_size=(3, 3), strides=(2, 2), padding="same", use_bias=False, use_sn=False):
+        """Strided convolution + group norm + activation (optionally spectral-normalised).
+
+        Group norm is skipped when spectral norm is on and `sn_skip_norm` is set.
+        """
         conv = keras.layers.Conv2D(filters, kernel_size, strides=strides, kernel_initializer=self.kernel_init, padding=padding, use_bias=use_bias)
         conv = maybe_spectral_norm(conv, use_sn)
         x = conv(x)
@@ -889,6 +914,7 @@ class CycleGAN:
         return x
 
     def upsample(self, x, filters, activation, kernel_size=(3, 3), strides=(2, 2), padding="same", use_bias=False):
+        """Upsample by 2 (resize-convolution or transposed convolution) followed by group norm and activation."""
         if self.use_resize_convolution:
             x = keras.layers.UpSampling2D(size=(2, 2))(x)
             x = ReflectionPadding2D()(x)
@@ -901,6 +927,12 @@ class CycleGAN:
         return x
 
     def get_resnet_generator(self, filters=64, num_downsampling_blocks=2, num_residual_blocks=9, num_upsample_blocks=2, name=None, use_binary_crossentropy=False, padding="same"):
+        """Build a ResNet generator: 7x7 stem, strided down-blocks, residual blocks, up-blocks, 7x7 output.
+
+        The input is reflection-padded to a multiple of 2**num_downsampling_blocks
+        and cropped back afterwards. Output activation is tanh ([-1, 1]) or sigmoid
+        ([0, 1]) with `use_binary_crossentropy`.
+        """
         img_input = keras.layers.Input(shape=self.image_shape, name=name + "_img_input")
 
         padding_height = ((2 ** num_downsampling_blocks - img_input.shape[1] % 2 ** num_downsampling_blocks) % 2 ** num_downsampling_blocks)
@@ -957,6 +989,7 @@ class CycleGAN:
         return keras.models.Model(img_input, x, name=name)
 
     def get_discriminator(self, filters=32, num_downsampling_blocks=3, name=None, padding="same", use_spectral_norm=False):
+        """Build a PatchGAN discriminator (4x4 strided convolutions, LeakyReLU 0.2) returning a patch map of real/fake scores."""
         img_input = keras.layers.Input(shape=self.image_shape, name=name + "_img_input")
 
         x = img_input
@@ -1008,6 +1041,12 @@ class CycleGAN:
 # DataLoader
 # -------------------------
 class DataLoader(keras.utils.Sequence):
+    """keras Sequence yielding random (SEM, mask) batches of paired-by-chance tiles from the two domains.
+
+    With `use_dataloader` the batches are read from disk lazily; otherwise
+    `train_a` / `train_b` are already-loaded arrays. `max_steps` caps the epoch
+    length.
+    """
 
     def __init__(
         self,
@@ -1054,6 +1093,7 @@ class DataLoader(keras.utils.Sequence):
 
     @property
     def num_batches(self):
+        """Number of batches per epoch (same as len())."""
         return self.__len__()
 
     def __getitem__(self, idx):
@@ -1080,6 +1120,7 @@ class DataLoader(keras.utils.Sequence):
         return np.asarray(batch_a), np.asarray(batch_b)
 
     def on_epoch_end(self):
+        """Shuffle both domains at the end of each epoch."""
 
         np.random.shuffle(self.train_a)
         np.random.shuffle(self.train_b)
@@ -1087,11 +1128,13 @@ class DataLoader(keras.utils.Sequence):
 
 @keras.saving.register_keras_serializable()
 class ReflectionPadding2D(keras.layers.Layer):
+    """Keras layer that pads the height and width of a (N, H, W, C) tensor by reflection; `padding` is (width, height) in total pixels."""
     def __init__(self, padding=(2, 2), **kwargs):
         self.padding = tuple(padding)
         super(ReflectionPadding2D, self).__init__(**kwargs)
 
     def call(self, input_tensor, mask=None):
+        """Pad `input_tensor` by reflection and return it."""
         padding_width, padding_height = self.padding
         if padding_width == 0 and padding_height == 0:
             return input_tensor
@@ -1114,6 +1157,12 @@ class ReflectionPadding2D(keras.layers.Layer):
 # -------------------------
 @keras.saving.register_keras_serializable()
 class CycleGanModel(keras.Model):
+    """keras.Model holding both generators and discriminators and the CycleGAN training step.
+
+    Supports hinge or LSGAN losses, R1 penalty, spectral-norm discriminators,
+    multi-scale discriminators, DiffAugment and the Sobel structural loss for the
+    B -> A direction. Inputs are batches (real_a, real_b): SEM and mask tiles.
+    """
     def __init__(
         self,
         generator_a,
@@ -1231,6 +1280,7 @@ class CycleGanModel(keras.Model):
 
     @property
     def metrics(self):
+        """Loss trackers reported to Keras at the end of each epoch."""
         return [
             self.d_a_loss_tracker, self.d_b_loss_tracker,
             self.d_fake_a_loss_tracker, self.d_fake_b_loss_tracker,
@@ -1258,6 +1308,7 @@ class CycleGanModel(keras.Model):
         structural_loss_fn_tf=None,
         **kwargs,
     ):
+        """Attach the four optimizers (gen A/B, disc A/B) and the loss functions."""
         super(CycleGanModel, self).compile(**kwargs)
         self.gen_a_optimizer = gen_a_optimizer
         self.gen_b_optimizer = gen_b_optimizer
@@ -1274,6 +1325,7 @@ class CycleGanModel(keras.Model):
         self.structural_loss_fn_tf = structural_loss_fn_tf
 
     def train_step(self, batch_data):
+        """Run one training step with the implementation for the active KERAS_BACKEND."""
         if os.environ["KERAS_BACKEND"] == "torch":
             return self.train_step_torch(batch_data)
         elif os.environ["KERAS_BACKEND"] == "tensorflow":
@@ -1286,6 +1338,11 @@ class CycleGanModel(keras.Model):
     # Torch train step (SN-safe)
     # -------------------------
     def train_step_torch(self, batch_data):
+        """One training step on the torch backend: generator update(s) then discriminator update(s).
+
+        `batch_data` is (real_a, real_b) in [-1, 1]. Returns a dict of losses and
+        learning rates for the Keras logs.
+        """
         real_a, real_b = batch_data  # a=SEM, b=mask
         self._step += 1
 
@@ -1584,6 +1641,7 @@ class CycleGanModel(keras.Model):
     # TensorFlow train step
     # -------------------------
     def train_step_tensorflow(self, batch_data):
+        """One training step on the TensorFlow backend (GradientTape); same inputs and logged losses as the torch step."""
         real_a, real_b = batch_data
         self._step += 1
 
@@ -1737,6 +1795,7 @@ class CycleGanModel(keras.Model):
 
     @staticmethod
     def to_numpy_array(x):
+        """Convert a backend tensor to a detached numpy copy."""
         if os.environ["KERAS_BACKEND"] == "torch":
             if torch.cuda.is_available():
                 x = x.cpu()
@@ -1746,15 +1805,17 @@ class CycleGanModel(keras.Model):
 
 
 # -------------------------
-# Image pool (unchanged)
+# Image pool
 # -------------------------
 class ImagePool:
+    """Buffer of previously generated images (size `pool_size`) used to feed the discriminators a history of fakes."""
     def __init__(self, batch_size=1, pool_size=50):
         self.batch_size = batch_size
         self.pool_size = pool_size
         self.images = []
 
     def query(self, images):
+        """Insert the new images into the pool and return a batch where each is, with probability 0.5, swapped for a stored older image."""
         if self.pool_size <= 0:
             return images
 
@@ -1795,7 +1856,7 @@ class ImagePool:
 
 
 # -------------------------
-# Callbacks (your original; kept)
+# Callbacks
 # -------------------------
 class LinearLRDecay(keras.callbacks.Callback):
     """Linearly decay all four optimizers from their INITIAL LR to ~0.
@@ -1816,12 +1877,14 @@ class LinearLRDecay(keras.callbacks.Callback):
         self._initial = {}
 
     def on_train_begin(self, logs=None):
+        """Record the initial learning rate of each optimizer."""
         for attr in self.OPT_ATTRS:
             opt = getattr(self.model, attr, None)
             if opt is not None:
                 self._initial[attr] = float(keras.ops.convert_to_numpy(opt.learning_rate))
 
     def on_epoch_begin(self, epoch, logs=None):
+        """Hold the learning rate until `decay_epoch`, then decay it linearly to zero at `total_epochs`."""
         span = max(1, self.total_epochs - self.decay_epoch)
         frac = 1.0 if epoch < self.decay_epoch else max(0.0, 1.0 - (epoch - self.decay_epoch) / float(span))
         for attr, lr0 in self._initial.items():
@@ -1833,6 +1896,7 @@ class LinearLRDecay(keras.callbacks.Callback):
 
 
 class GeneratorEarlyStopping(keras.callbacks.Callback):
+    """Stop training when the checkpoint score (or mean generator loss) has not improved for `patience` epochs; a NaN/Inf metric stops immediately."""
     def __init__(self, patience: int = 0):
         super().__init__()
         self.patience = int(patience) if patience is not None else 0
@@ -1840,6 +1904,7 @@ class GeneratorEarlyStopping(keras.callbacks.Callback):
         self.wait = 0
 
     def on_epoch_end(self, epoch, logs=None):
+        """Update the best metric and stop training after `patience` epochs without improvement."""
         if self.patience <= 0:
             return
         logs = logs or {}
@@ -1879,6 +1944,11 @@ class GeneratorEarlyStopping(keras.callbacks.Callback):
 
 
 class TopKCheckpoint(keras.callbacks.Callback):
+    """Save weights every epoch and keep only the `k` best checkpoints (lowest score).
+
+    Files: ckpt_epoch-NNNN_ckptscore-X.XXXXXX.weights.h5, plus `latest.weights.h5`
+    and `model.weights.h5` (best so far).
+    """
     def __init__(self, run_dir, k=10, latest_name="latest.weights.h5"):
         super().__init__()
         self.run_dir = run_dir
@@ -1888,6 +1958,7 @@ class TopKCheckpoint(keras.callbacks.Callback):
         self.best = None  # (metric, path)
 
     def on_epoch_end(self, epoch, logs=None):
+        """Save this epoch's weights named with its score, refresh the latest/best copies and prune to the top k."""
         logs = logs or {}
 
         # Prefer task-specific checkpoint score if available
@@ -1974,7 +2045,7 @@ class TopKCheckpoint(keras.callbacks.Callback):
                 return float("inf")
 
         scored = [(parse_metric(p), p) for p in files]
-        scored.sort(key=lambda x: x[0])  # lower is better (your g_mean)
+        scored.sort(key=lambda x: x[0])  # lower is better
 
         keep = set(p for (_, p) in scored[: self.k])
         for (_, p) in scored[self.k :]:
@@ -1987,6 +2058,11 @@ class TopKCheckpoint(keras.callbacks.Callback):
 
 
 class GANMonitor(keras.callbacks.Callback):
+    """Epoch callback that writes preview images and computes the realism checkpoint score.
+
+    The score (`ckpt_score`, lower is better) is KID between real and generated
+    SEM tiles plus a radial power-spectrum term.
+    """
     def __init__(
         self,
         test_a,
@@ -2013,6 +2089,7 @@ class GANMonitor(keras.callbacks.Callback):
         self.score_stride = int(score_stride)
 
     def on_epoch_end(self, epoch, logs=None):
+        """Compute `ckpt_score` into the logs every `score_every` epochs and save a preview every `save_every` epochs."""
         logs = logs or {}
         logs.setdefault("ckpt_score", None)
 
@@ -2153,6 +2230,7 @@ class GANMonitor(keras.callbacks.Callback):
         return kid_val + alpha * rps_dist
 
     def plot_reconstruction(self, model, epoch, nex=2):
+        """Save a preview PNG with `nex` samples: input, translation, cycle reconstruction and mask overlay for both A-B-A and B-A-B."""
         w = self.test_a.shape[2]
         h = self.test_a.shape[1]
         n = min(nex, len(self.test_a), len(self.test_b))
@@ -2231,7 +2309,7 @@ class GANMonitor(keras.callbacks.Callback):
             cycB = CycleGanModel.to_numpy_array(cycB_t)[0, :, :, 0]
             cycB_u8 = norm_u8(cycB)
 
-            # Overlay: boundary of input B on fakeA (your described diagnostic)
+            # Overlay: boundary of input B on fakeA (diagnostic)
             B_bin = bin_u8(B_u8, thr=127)
             B_bd = boundary_mask(B_bin)
             ov_BAB = overlay_boundary(fakeA_u8, B_bd)

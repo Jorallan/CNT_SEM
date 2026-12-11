@@ -13,10 +13,12 @@ IMAGE_EXTENSIONS = (".tif", ".tiff", ".png", ".bmp", ".jpg", ".jpeg", ".gif")
 
 
 def ensure_dir(path):
+    """Create `path` (and parents) if it does not exist."""
     Path(path).mkdir(parents=True, exist_ok=True)
 
 
 def list_image_files(directory):
+    """Return the sorted image paths (tif, png, bmp, jpg, gif) directly inside `directory`, or [] if it is missing."""
     directory = Path(directory)
     if not directory.is_dir():
         return []
@@ -28,6 +30,7 @@ def list_image_files(directory):
 
 
 def resolve_path(root_dir, path_str):
+    """Resolve `path_str` against `root_dir` (or the working directory if empty) unless it is absolute; returns a string."""
     path = Path(path_str)
     if path.is_absolute():
         return str(path)
@@ -38,6 +41,7 @@ def resolve_path(root_dir, path_str):
 
 
 def numeric_file_key(path):
+    """Return the last number in a file stem as a string without leading zeros (e.g. 'tile_0007' -> '7'), or None."""
     stem = Path(path).stem
     numbers = re.findall(r"\d+", stem)
     if not numbers:
@@ -46,6 +50,7 @@ def numeric_file_key(path):
 
 
 def build_related_file_index(directory):
+    """Index the images of a folder by lower-case stem and by trailing number, for matching images to masks."""
     by_stem = {}
     by_numeric = {}
     for path in list_image_files(directory):
@@ -60,6 +65,7 @@ def build_related_file_index(directory):
 
 
 def find_related_file(source_path, target_index):
+    """Find the file in `target_index` matching `source_path` by exact stem, else by trailing number; None if no match."""
     stem = Path(source_path).stem.lower()
     exact = target_index["by_stem"].get(stem)
     if exact is not None:
@@ -72,6 +78,7 @@ def find_related_file(source_path, target_index):
 
 
 def pair_images_and_masks(image_dir, mask_dir):
+    """Pair each image in `image_dir` with its mask in `mask_dir`; returns (list of {image_path, mask_path}, images without mask). Raises if no pair exists."""
     image_paths = list_image_files(image_dir)
     mask_index = build_related_file_index(mask_dir)
     pairs = []
@@ -88,6 +95,7 @@ def pair_images_and_masks(image_dir, mask_dir):
 
 
 def split_pairs(pairs, train_fraction=0.8, seed=1234):
+    """Shuffle the pairs with `seed` and split them into (train, validation) by `train_fraction`."""
     items = list(pairs)
     random.Random(seed).shuffle(items)
     split_index = int(len(items) * float(train_fraction))
@@ -95,6 +103,11 @@ def split_pairs(pairs, train_fraction=0.8, seed=1234):
 
 
 def load_grayscale_image(path, contrast_percentiles=None):
+    """Load an image as float32 grayscale in [0, 1].
+
+    Optionally clips to the (low, high) percentiles in `contrast_percentiles`, then
+    shifts to zero minimum and divides by the maximum.
+    """
     image = np.asarray(Image.open(path).convert("L"), dtype=np.float32)
     if contrast_percentiles is not None:
         low, high = contrast_percentiles
@@ -110,6 +123,7 @@ def load_grayscale_image(path, contrast_percentiles=None):
 
 
 def load_binary_mask(path, target_hw=None):
+    """Load a mask as float32 {0, 1} (any non-zero pixel is 1), nearest-neighbour resized to `target_hw` = (H, W) if given."""
     mask = np.asarray(Image.open(path).convert("L"), dtype=np.uint8)
     if target_hw is not None and mask.shape != tuple(target_hw):
         target_h, target_w = target_hw
@@ -121,6 +135,7 @@ def load_binary_mask(path, target_hw=None):
 
 
 def pad_to_tile(image, tile_h, tile_w):
+    """Reflect-pad an image on the bottom/right up to tile_h x tile_w; returns (padded image, (pad_h, pad_w))."""
     height, width = image.shape[:2]
     pad_h = max(0, tile_h - height)
     pad_w = max(0, tile_w - width)
@@ -134,6 +149,7 @@ def pad_to_tile(image, tile_h, tile_w):
 
 
 def sliding_window_positions(length, tile_length, overlap):
+    """Start offsets of tiles of `tile_length` along an axis of `length` with `overlap` pixels, the last one flush with the end."""
     if tile_length >= length:
         return [0]
     step = max(1, tile_length - overlap)
@@ -145,6 +161,11 @@ def sliding_window_positions(length, tile_length, overlap):
 
 
 def sliding_window_predict(image, tile_hw, overlap, predict_tile_fn):
+    """Predict a 2D image tile by tile and average the overlaps.
+
+    `predict_tile_fn` maps a (tile_h, tile_w) float array to a same-sized
+    probability map; `tile_hw` is (tile_h, tile_w) and `overlap` is in pixels.
+    """
     tile_h, tile_w = tile_hw
     height, width = image.shape
     accum = np.zeros((height, width), dtype=np.float32)
@@ -165,6 +186,7 @@ def sliding_window_predict(image, tile_hw, overlap, predict_tile_fn):
 
 
 def create_binary_overlay(input_path, prediction_path, output_path, threshold=0.5):
+    """Save an RGB overlay of the thresholded prediction (red, 50% blend) on the input image."""
     original = Image.open(input_path).convert("RGB")
     prediction = np.asarray(Image.open(prediction_path).convert("L"), dtype=np.uint8)
     mask = prediction >= int(threshold * 255)
@@ -176,6 +198,7 @@ def create_binary_overlay(input_path, prediction_path, output_path, threshold=0.
 
 
 def create_raw_overlay(input_path, raw_path, output_path):
+    """Save an overlay where the raw probability map (min-max scaled) is the opacity of a red layer on the input image."""
     original = Image.open(input_path).convert("RGB")
     prediction = np.asarray(Image.open(raw_path), dtype=np.float32)
     pred_min = float(prediction.min())
@@ -193,15 +216,18 @@ def create_raw_overlay(input_path, raw_path, output_path):
 
 
 def save_json(path, data):
+    """Write `data` as indented JSON, creating the parent folder."""
     ensure_dir(Path(path).parent)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, indent=2)
 
 
 def load_json(path):
+    """Read and return a JSON file."""
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
 
 
 def timestamp():
+    """Current local time as YYYY-MM-DD_HH-MM-SS, used in run folder names."""
     return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())

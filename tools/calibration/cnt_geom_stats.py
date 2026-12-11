@@ -73,6 +73,7 @@ RENDER_WIDTH_BIAS_PX = 2.0
 
 @dataclass
 class Instance:
+    """One fibre: id, centreline `xy` ((N, 2) float, x/y px) and width in px."""
     id: int
     xy: np.ndarray          # (N,2) float centreline, image coords (x, y)
     width_px: float
@@ -80,6 +81,7 @@ class Instance:
 
 @dataclass
 class Sample:
+    """One image: its instances plus rasterised flat label map and per-pixel stack count (computed on construction)."""
     name: str
     shape_hw: Tuple[int, int]
     instances: List[Instance]
@@ -121,6 +123,7 @@ class Sample:
 
     @property
     def foreground(self) -> np.ndarray:
+        """Boolean (H, W) map of pixels covered by at least one instance."""
         return self.cov_count > 0
 
 
@@ -251,11 +254,13 @@ def resample_uniform(xy: np.ndarray, ds: float) -> Optional[np.ndarray]:
 
 
 def arc_length(xy: np.ndarray) -> float:
+    """Polyline length in px of an (N, 2) array."""
     d = np.diff(xy, axis=0)
     return float(np.hypot(d[:, 0], d[:, 1]).sum())
 
 
 def chord_length(xy: np.ndarray) -> float:
+    """Straight-line distance in px between the first and last point of an (N, 2) polyline."""
     return float(np.hypot(*(xy[-1] - xy[0])))
 
 
@@ -343,6 +348,7 @@ def classify_endpoint(sample: Sample, inst: Instance, which: int,
 
 
 def endpoint_fractions(sample: Sample) -> Dict[str, float]:
+    """Fractions of instance ends classified as 'edge', 'touch' or 'free' (keys end_*_frac), plus n_endpoints."""
     counts = {"edge": 0, "touch": 0, "free": 0}
     for inst in sample.instances:
         for which in (0, 1):
@@ -479,6 +485,12 @@ METRICS = ["width_px", "arc_len_px", "chord_px", "tortuosity",
 
 
 def describe(sample: Sample, with_topology: bool = True) -> Dict[str, object]:
+    """Descriptor bundle for one Sample.
+
+    Returns a dict with `network` (coverage, stack ratio, endpoint fractions, ...), `instances`
+    (per-fibre width, arc length, tortuosity, curvature, orientation, coordination),
+    `contact_angles_deg` and `k_rms_windows`. Topology is skipped if `with_topology` is False.
+    """
     rows: List[Dict[str, float]] = []
     degree: Dict[int, int] = {}
     angles: List[float] = []
@@ -528,6 +540,7 @@ def describe(sample: Sample, with_topology: bool = True) -> Dict[str, object]:
 
 
 def pool(descs: Sequence[Dict[str, object]], metric: str) -> np.ndarray:
+    """Concatenate the finite values of `metric` over the instances of several descriptor dicts."""
     vals: List[float] = []
     for d in descs:
         vals.extend(float(r[metric]) for r in d["instances"])  # type: ignore[index]
@@ -674,6 +687,7 @@ def merge_descs(descs: Sequence[Dict[str, object]]) -> Dict[str, object]:
 
 def build_report(gt_desc: Dict[str, object], syn_descs: List[Dict[str, object]],
                  label: str) -> Dict[str, object]:
+    """Compare the pooled ground-truth distributions with the synthetic ones (KS and Wasserstein per metric, network-level errors); returns the report dict."""
     metrics_report = {}
     for m in METRICS:
         ref = pool([gt_desc], m)
@@ -717,6 +731,7 @@ def build_report(gt_desc: Dict[str, object], syn_descs: List[Dict[str, object]],
 
 
 def print_report(rep: Dict[str, object]) -> None:
+    """Print the report from build_report as aligned text tables."""
     print(f"\n=== {rep['label']} ===")
     print(f"{'metric':<14}{'GT med':>10}{'SYN med':>10}{'KS':>8}{'KS p':>10}"
           f"{'EMD':>10}{'EMD/MAD':>9}")
@@ -751,6 +766,7 @@ def print_report(rep: Dict[str, object]) -> None:
 
 def save_plots(gt_desc: Dict[str, object], syn_descs: List[Dict[str, object]],
                out_png: str | Path, label: str) -> None:
+    """Save the distribution comparison figure (ground truth versus synthetic) to `out_png`."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -785,6 +801,7 @@ def save_plots(gt_desc: Dict[str, object], syn_descs: List[Dict[str, object]],
 
 
 def write_instance_csv(descs: Sequence[Dict[str, object]], out_csv: str | Path) -> None:
+    """Write one CSV row per instance of the descriptor dicts (source, id, width_px, arc_len_px, ..., coordination)."""
     import csv
     out_csv = Path(out_csv)
     out_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -814,6 +831,10 @@ DEFAULT_GT = [
 
 
 def main() -> None:
+    """Describe the manual annotation(s) and, with --syn, compare a generated mask set against them.
+
+    Writes report.json, distributions.png and the instance CSVs when --out is given.
+    """
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gt", nargs="+", default=[str(d) for d in DEFAULT_GT],

@@ -72,6 +72,7 @@ def _load_npz_fields(z):
 
 
 def preview_npz(args) -> int:
+    """Show the fields of a rich-label NPZ (fg, boundary, centreline, thickness, orientation, coloured instance ids) as a matplotlib grid. Returns 0."""
     import matplotlib.pyplot as plt
 
     path = Path(args.npz_path)
@@ -164,6 +165,7 @@ def _stats_json_path(args) -> Path:
 
 
 def preview_stats_json(args) -> int:
+    """Print the scalars of a generated orientation-statistics JSON and plot its arc-length, angle, tortuosity and contact-angle histograms. Returns 0."""
     import matplotlib.pyplot as plt
 
     path = _stats_json_path(args)
@@ -241,6 +243,7 @@ def _concat_horiz(left: np.ndarray, right: np.ndarray) -> Image.Image:
 
 
 def preview_augmentations(args) -> int:
+    """Apply `UNet/local/data_augmentation.augment_pair` to random image/mask pairs and save before/after side-by-side PNGs to `args.output_dir`. Returns 0."""
     sys.path.insert(0, repo_path("UNet", "local"))
     import data_augmentation
 
@@ -282,6 +285,7 @@ def preview_augmentations(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argparse parser with the sub-commands `npz`, `stats-json` and `augmentations`."""
     parser = argparse.ArgumentParser(description="Preview CNT_SEM generated data and metadata.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -306,6 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    """Parse the command line and run the selected sub-command; returns its exit code."""
     args = build_parser().parse_args()
     return args.func(args)
 

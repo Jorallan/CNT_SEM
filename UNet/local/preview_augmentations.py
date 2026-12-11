@@ -56,6 +56,7 @@ def _concat_horiz(left: np.ndarray, right: np.ndarray) -> Image.Image:
 
 
 def main() -> None:
+    """Save before/after augmentation comparisons (image and mask) for a few random pairs from IMAGE_DIR / MASK_DIR to OUTPUT_DIR."""
     helpers.ensure_dirs(OUTPUT_DIR)
     image_files = helpers.get_image_file_paths_from_directory(IMAGE_DIR)
 

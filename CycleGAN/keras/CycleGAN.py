@@ -21,13 +21,19 @@ else:
 
 
 class CycleGAN:
+    """Trainer and inference wrapper for the earlier mask <-> SEM CycleGAN (LSGAN, serialised `.keras` models).
+
+    Domain A is real SEM, domain B is binary masks; `gen_a` maps A -> B and `gen_b`
+    maps B -> A. Images are single-channel tiles scaled to [-1, 1] (or [0, 1] with
+    binary cross-entropy). Hyper-parameters come from the `config` dict.
+    """
     def __init__(
         self,
         root_dir='./',
         image_shape=(384, 384, 1),
         allow_memory_growth=True,
         use_gpus_no=(0,),
-        config: dict | None = None,      # <<< NEW
+        config: dict | None = None,
     ):
         # --- defaults (will be overridden by config if provided) ---
         # Training and hyperparameters
@@ -145,6 +151,7 @@ class CycleGAN:
 
 
     def create_model(self):
+        """Build both ResNet generators, both PatchGAN discriminators and the compiled CycleGanModel; stores them on `self` and returns the model."""
         if self.use_binary_crossentropy:
             self.cycle_loss_fn_a = keras.losses.BinaryCrossentropy()
             self.cycle_loss_fn_b = keras.losses.MeanAbsoluteError()
@@ -211,6 +218,11 @@ class CycleGAN:
         return model
 
     def start_training(self):
+        """Train from scratch (or as configured) and write the run folder Models/<prefix>/.
+
+        Saves preview images, top-k checkpoints, `model.keras` (best), `latest.keras`
+        and `training_log.csv`. Returns the trained model.
+        """
         run_dir = os.path.join(self.model_dir, self.prefix)
         if not os.path.isdir(run_dir):
             os.makedirs(run_dir, exist_ok=True)
@@ -298,6 +310,14 @@ class CycleGAN:
         manage_overlap_mode=2,
         use_gpu=False,
     ):
+        """Translate images with a trained model and save them as 8-bit images.
+
+        `source_domain` "A" runs gen_a (SEM -> mask), "B" runs gen_b (mask -> SEM);
+        `model` is None (newest run's model.keras), a path, or a built model. With
+        `tile_images` the input is tiled, translated per tile and stitched using
+        `min_overlap` and `manage_overlap_mode`. Output is min-max scaled to 0-255 and
+        written to `output_directory` under the input file names.
+        """
         # --------------------------------------------------------
         # 1) Load model (prefer explicit path, else latest run)
         # --------------------------------------------------------
@@ -433,6 +453,7 @@ class CycleGAN:
 
     @staticmethod
     def load_images(image_list, scale_for_binary_crossentropy=False, invert=False):
+        """Load image files into float32 (N, H, W, 1), scaled to [-1, 1] (or [0, 1] for binary cross-entropy); `invert` flips the sign."""
         if scale_for_binary_crossentropy:
             r = (0, 1)
         else:
@@ -445,15 +466,18 @@ class CycleGAN:
         return images
 
     def generator_loss_fn(self, fake):
+        """Adversarial generator loss: `adv_loss_fn` of the discriminator output on fakes against (smoothed) real labels."""
         fake_loss = self.adv_loss_fn(keras.ops.ones_like(fake) * (1.0-self.label_smoothing_factor) + (self.label_smoothing_factor/2), fake)
         return fake_loss
 
     def discriminator_loss_fn(self, real, fake):
+        """Discriminator loss on a real and a fake output; returns (mean of both, real loss, fake loss)."""
         real_loss = self.adv_loss_fn(keras.ops.ones_like(real) * (1.0-self.label_smoothing_factor) + (self.label_smoothing_factor/2), real)
         fake_loss = self.adv_loss_fn(keras.ops.zeros_like(fake) * (1.0-self.label_smoothing_factor) + (self.label_smoothing_factor/2), fake)
         return (real_loss + fake_loss) * 0.5, real_loss, fake_loss
 
     def linear_decay(self, epoch, current_lr):
+        """Learning-rate schedule for LearningRateScheduler: constant until `decay_epoch`, then linear decay to zero at the last epoch."""
         if epoch < self.decay_epoch:
             return self.learning_rate
         power = 1  # 1 -> Linear Decay
@@ -467,6 +491,7 @@ class CycleGAN:
     ########################
 
     def residual_block(self, input_tensor, activation, kernel_size=(3, 3), strides=(1, 1), padding="valid", use_bias=False):
+        """ResNet block: two reflection-padded 3x3 convolutions with group norm and a skip connection."""
         dim = input_tensor.shape[-1]
 
         x = ReflectionPadding2D()(input_tensor)
@@ -483,6 +508,7 @@ class CycleGAN:
         return x
 
     def downsample(self, x, filters, activation, kernel_size=(3, 3), strides=(2, 2), padding="same", use_bias=False):
+        """Strided convolution + group norm + activation."""
         x = keras.layers.Conv2D(filters, kernel_size, strides=strides, kernel_initializer=self.kernel_init, padding=padding, use_bias=use_bias)(x)
         # x = tfa.layers.InstanceNormalization(axis=3, center=True, gamma_initializer=self.gamma_init, epsilon=1e-5)(x, training=True)
         x = keras.layers.GroupNormalization(axis=3, groups=-1, center=True, gamma_initializer=self.gamma_init, epsilon=1e-5)(x, training=True)
@@ -491,6 +517,7 @@ class CycleGAN:
         return x
 
     def upsample(self, x, filters, activation, kernel_size=(3, 3), strides=(2, 2), padding="same", use_bias=False):
+        """Upsample by 2 (resize-convolution or transposed convolution) followed by group norm and activation."""
         if self.use_resize_convolution:
             x = keras.layers.UpSampling2D(size=(2, 2))(x)  # Nearest neighbor upsampling
             x = ReflectionPadding2D()(x)
@@ -504,6 +531,11 @@ class CycleGAN:
         return x
 
     def get_resnet_generator(self, filters=64, num_downsampling_blocks=2, num_residual_blocks=9, num_upsample_blocks=2, name=None, use_binary_crossentropy=False, padding="same"):
+        """Build a ResNet generator: 7x7 stem, strided down-blocks, residual blocks, up-blocks, 7x7 output.
+
+        Output activation is tanh ([-1, 1]) or sigmoid ([0, 1]) with
+        `use_binary_crossentropy`.
+        """
         # Input
         img_input = keras.layers.Input(shape=self.image_shape, name=name + "_img_input")
 
@@ -569,6 +601,7 @@ class CycleGAN:
         return model
 
     def get_discriminator(self, filters=32, num_downsampling_blocks=3, name=None, padding="same"):
+        """Build a PatchGAN discriminator (4x4 strided convolutions, LeakyReLU 0.2) returning a patch map of real/fake scores."""
         img_input = keras.layers.Input(shape=self.image_shape, name=name + "_img_input")
         if self.gaussian_noise_value > 0:
             x = keras.layers.GaussianNoise(self.gaussian_noise_value)(img_input)
@@ -598,6 +631,7 @@ class CycleGAN:
 
 
 class DataLoader(keras.utils.Sequence):
+    """keras Sequence yielding aligned-by-index (SEM, mask) batches; with `use_dataloader` the images are read from disk per batch."""
     def __init__(self, train_a, train_b, batch_size=1, use_dataloader=False, scale_for_binary_crossentropy=False, invert_images=False, **kwargs):
         super(DataLoader, self).__init__(**kwargs)
         self.batch_size = batch_size
@@ -621,6 +655,7 @@ class DataLoader(keras.utils.Sequence):
         return np.asarray(real_images_a), np.asarray(real_images_b)
         
     def on_epoch_end(self):
+        """Shuffle both domains at the end of each epoch."""
         np.random.shuffle(self.train_a)
         np.random.shuffle(self.train_b)
 
@@ -639,6 +674,7 @@ class ReflectionPadding2D(keras.layers.Layer):
         super(ReflectionPadding2D, self).__init__(**kwargs)
 
     def call(self, input_tensor, mask=None):
+        """Pad `input_tensor` by reflection and return it."""
         padding_width, padding_height = self.padding
         if padding_width == 0 and padding_height == 0:
             return input_tensor
@@ -657,6 +693,7 @@ class ReflectionPadding2D(keras.layers.Layer):
 
 @keras.saving.register_keras_serializable()
 class CycleGanModel(keras.Model):
+    """keras.Model holding both generators and discriminators and the LSGAN CycleGAN training step (cycle, identity and adversarial losses). Inputs are batches (real_a, real_b): SEM and mask tiles."""
     def __init__(self, generator_a, generator_b, discriminator_a, discriminator_b, image_pool_a=None, image_pool_b=None, lambda_cycle_a=10.0, lambda_cycle_b=10.0, lambda_identity_a=0.5, lambda_identity_b=0.5, **kwargs):
         super(CycleGanModel, self).__init__(**kwargs)
         self.gen_a = generator_a
@@ -709,9 +746,11 @@ class CycleGanModel(keras.Model):
 
     @property
     def metrics(self):
+        """Loss trackers reported to Keras at the end of each epoch."""
         return [self.d_a_loss_tracker, self.d_b_loss_tracker, self.d_fake_a_loss_tracker, self.d_fake_b_loss_tracker, self.d_real_a_loss_tracker, self.d_real_b_loss_tracker, self.g_a_loss_tracker, self.g_b_loss_tracker, self.g_adv_a_loss_tracker, self.g_adv_b_loss_tracker, self.g_cyc_a_loss_tracker, self.g_cyc_b_loss_tracker, self.g_id_a_loss_tracker, self.g_id_b_loss_tracker]
 
     def compile(self, gen_a_optimizer, gen_b_optimizer, disc_x_optimizer, disc_y_optimizer, disc_loss_fn, gen_loss_fn, cycle_loss_fn_a=keras.losses.MeanAbsoluteError(), cycle_loss_fn_b=keras.losses.MeanAbsoluteError(), identity_loss_fn_a=keras.losses.MeanAbsoluteError(), identity_loss_fn_b=keras.losses.MeanAbsoluteError(), **kwargs):
+        """Attach the four optimizers (gen A/B, disc A/B) and the loss functions."""
         super(CycleGanModel, self).compile(**kwargs)
         self.gen_a_optimizer = gen_a_optimizer
         self.gen_b_optimizer = gen_b_optimizer
@@ -725,6 +764,7 @@ class CycleGanModel(keras.Model):
         self.identity_loss_fn_b = identity_loss_fn_b
 
     def get_config(self):
+        """Serialisation config containing the two generators and two discriminators."""
         config = super().get_config()
         config.update(
             {
@@ -738,6 +778,7 @@ class CycleGanModel(keras.Model):
 
     @classmethod
     def from_config(cls, config):
+        """Rebuild the model from `get_config` output, restoring the nested kernel initializers."""
         # Hack for manually deserializing nested objects (in this case keras.initializers.GlorotUniform(seed=keras.random.SeedGenerator(0)))
         for net in ('gen_a', 'gen_b', 'disc_a', 'disc_b'):
             for i in range(0, len(config[net]['config']['layers'])):
@@ -751,6 +792,7 @@ class CycleGanModel(keras.Model):
         return cls(generator_a=generator_a, generator_b=generator_b, discriminator_a=discriminator_a, discriminator_b=discriminator_b, **config)
 
     def train_step(self, batch_data):
+        """Run one training step with the implementation for the active KERAS_BACKEND."""
         if os.environ["KERAS_BACKEND"] == "torch":
             return self.train_step_torch(batch_data)
         elif os.environ["KERAS_BACKEND"] == "tensorflow":
@@ -759,6 +801,7 @@ class CycleGanModel(keras.Model):
             raise NotImplementedError('Unsupported backend. Please make sure the environment variable "KERAS_BACKEND" is set either to "tensorflow" or to "torch".')
 
     def train_step_torch(self, batch_data):
+        """One training step on the torch backend: generator update then discriminator update; returns the loss dict for the Keras logs."""
         # a = EM Images, b = Masks
         real_a, real_b = batch_data
 
@@ -856,6 +899,7 @@ class CycleGanModel(keras.Model):
         return {m.name: m.result() for m in self.metrics}
 
     def train_step_tensorflow(self, batch_data):
+        """One training step on the TensorFlow backend (GradientTape); same inputs and logged losses as the torch step."""
         # x = EM Images, y = Masks
         real_a, real_b = batch_data
 
@@ -969,6 +1013,7 @@ class GeneratorEarlyStopping(keras.callbacks.Callback):
         self.wait = 0
 
     def on_epoch_end(self, epoch, logs=None):
+        """Update the best generator metric and stop training after `patience` epochs without improvement."""
         if self.patience <= 0:
             return
 
@@ -1016,6 +1061,7 @@ class TopKCheckpoint(keras.callbacks.Callback):
         self.best = None  # (metric_value, path)
 
     def on_epoch_end(self, epoch, logs=None):
+        """Save this epoch's model named with its generator loss, refresh best/latest copies and prune to the top k."""
         logs = logs or {}
 
         g_a = logs.get("g_a")
@@ -1041,7 +1087,7 @@ class TopKCheckpoint(keras.callbacks.Callback):
         # Save current epoch checkpoint
         self.model.save(fpath, overwrite=True)
 
-        # NEW: maintain "latest" checkpoint copy
+        # Maintain a "latest" checkpoint copy
         if self.latest_name:
             latest_path = os.path.join(self.run_dir, self.latest_name)
             try:
@@ -1124,6 +1170,7 @@ class GANMonitor(keras.callbacks.Callback):
         self.save_every = 1 if save_every is None else int(save_every)
 
     def on_epoch_end(self, epoch, logs=None):
+        """Save a preview image every `save_every` epochs."""
         # epoch is 0-based; use 1-based for human-readable intervals
         if self.save_every <= 0:
             return  # previews disabled
@@ -1133,6 +1180,7 @@ class GANMonitor(keras.callbacks.Callback):
 
 
     def plot_reconstruction(self, model, epoch, nex=2):
+        """Save a preview PNG with `nex` samples showing input, translation, cycle reconstruction and overlay for A-B-A and B-A-B."""
         w = self.test_a.shape[2]
         h = self.test_a.shape[1]
         img_aba = np.zeros((min(nex, len(self.test_a)) * h, 4 * w, 3), dtype='uint8')

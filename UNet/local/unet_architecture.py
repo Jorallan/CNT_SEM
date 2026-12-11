@@ -30,6 +30,7 @@ BEST_METRIC_NAME = "val_dice_metric"
 
 @keras.saving.register_keras_serializable()
 def iou_metric(y_true, y_pred):
+    """Keras metric: intersection over union of the ground truth and the prediction thresholded at 0.5, averaged over the batch."""
     eps = 1e-7
     y_true = keras.ops.cast(y_true, "float32")
     y_pred = keras.ops.cast(y_pred, "float32")
@@ -42,6 +43,7 @@ def iou_metric(y_true, y_pred):
 
 @keras.saving.register_keras_serializable()
 def dice_metric(y_true, y_pred):
+    """Keras metric: Dice score of the ground truth and the prediction thresholded at 0.5, averaged over the batch."""
     eps = 1e-7
     y_true = keras.ops.cast(y_true, "float32")
     y_pred = keras.ops.cast(y_pred, "float32")
@@ -65,6 +67,7 @@ class ImageDataset:
         self.contrast_optimization_range = contrast_optimization_range
 
     def add_image(self, image_id, path, mask):
+        """Register one image/mask pair under `image_id` and record its size."""
         with Image.open(path) as image_handle:
             image_width, image_height = image_handle.size
         self.image_info[image_id] = {
@@ -76,6 +79,9 @@ class ImageDataset:
         self.image_ids.append(image_id)
 
     def initialize_images(self, subset, train_val_split=0.8, seed=1234):
+        """Shuffle the image files with `seed`, take the first `train_val_split` fraction ("train") or the rest ("val") and pair each with its mask.
+
+        Images without a matching mask are skipped (a message is printed)."""
         all_images = helpers.get_image_file_paths_from_directory(self.image_dir)
         random.Random(seed).shuffle(all_images)
         mask_index = helpers.build_related_file_index(self.mask_dir)
@@ -113,6 +119,10 @@ class ImageDataset:
             self.add_image(f"{index:05d}", image_path, mask_path)
 
     def load_from_file(self, image_ids, is_mask):
+        """Load the images (or masks, with `is_mask`) for one or more ids as a float32 array (N, H, W, 1).
+
+        Images are contrast-clipped to `contrast_optimization_range` and scaled to
+        [0, 1]; masks are thresholded at 0.5 to {0, 1} and resized to the image size."""
         images = []
         if isinstance(image_ids, str):
             image_ids = [image_ids]
@@ -200,6 +210,7 @@ class DataLoader(keras.utils.Sequence):
         return x.astype("float32"), y.astype("float32")
 
     def on_epoch_end(self):
+        """Reshuffle the image ids after each epoch (unless a fixed number of samples per epoch is used)."""
         if self.shuffle and not (self.is_training and self.samples_per_epoch is not None):
             random.shuffle(self.all_image_ids)
 
@@ -213,6 +224,7 @@ class ReflectionPadding2D(keras.layers.Layer):
         super().__init__(**kwargs)
 
     def call(self, input_tensor, mask=None):
+        """Pad `input_tensor` by reflection; `padding` is (width, height) in total pixels."""
         padding_width, padding_height = self.padding
         if padding_width == 0 and padding_height == 0:
             return input_tensor
@@ -313,9 +325,11 @@ class SegmentationUNet:
         self.preview_masks = None
 
     def step_decay(self, epoch, current_lr, drop=0.5, epochs_drop=10):
+        """Step schedule: halve the learning rate every `epochs_drop` epochs."""
         return current_lr * drop if (epoch + 1) % epochs_drop == 0 else current_lr
 
     def linear_decay(self, epoch, current_lr):
+        """Linear schedule: learning rate falls from `learning_rate` to zero over `epochs`."""
         power = 1
         decay = (1 - (epoch / float(self.epochs))) ** power
         return self.learning_rate * decay
@@ -360,6 +374,7 @@ class SegmentationUNet:
         )
 
     def create_model(self):
+        """Build and compile the selected architecture (grayscale input, sigmoid output) with a class-weighted binary cross-entropy and IoU / Dice / MAE / accuracy metrics."""
         weighting = self._count_mask_balance()
         weighted_bce = self._make_weighted_bce(weighting)
 
@@ -386,6 +401,11 @@ class SegmentationUNet:
         return model
 
     def run_training(self):
+        """Train the model on the image/mask folders and write Models/<prefix>/.
+
+        Saves Checkpoint_Lowest_ValLoss.keras, model_last.keras and training_log.csv,
+        and preview images during training.
+        """
         helpers.ensure_dirs(self.model_dir, self.preview_dir)
         run_dir = os.path.join(self.model_dir, self.prefix)
         helpers.ensure_dirs(run_dir)
@@ -666,6 +686,14 @@ class SegmentationUNet:
         manage_overlap_mode=2,
         use_gpu=False,
     ):
+        """Predict masks for a folder of SEM images.
+
+        `model` is None (newest checkpoint), a checkpoint path, or a built model. With
+        `tile_images` the image is tiled (overlap `min_overlap`, `manage_overlap_mode`
+        as in HelperFunctions.stitch_image) else run whole. Writes <stem>_raw.tif
+        (float probabilities) and the segmented mask (`threshold`, optional watershed)
+        under the input file name in `output_directory`.
+        """
         if self.model is None:
             if model is None:
                 checkpoint_path = self._get_latest_model_path()
@@ -784,6 +812,7 @@ class SegmentationUNet:
 
     @staticmethod
     def to_numpy_array(x):
+        """Convert a backend tensor to a detached numpy copy."""
         if os.environ.get("KERAS_BACKEND") == "torch":
             if torch.cuda.is_available():
                 x = x.cpu()
@@ -801,6 +830,7 @@ class SegmentationUNet:
         activation="relu",
         name=None,
     ):
+        """Convolution without bias followed by batch norm and an optional activation."""
         x = keras.layers.Conv2D(
             filters,
             (num_row, num_col),
@@ -815,6 +845,7 @@ class SegmentationUNet:
 
     @staticmethod
     def trans_conv2d_bn(x, filters, num_row, num_col, padding="same", strides=(2, 2), name=None):
+        """Transposed convolution followed by batch norm."""
         x = keras.layers.Conv2DTranspose(
             filters,
             (num_row, num_col),
@@ -826,6 +857,7 @@ class SegmentationUNet:
 
     @staticmethod
     def multi_res_block(u, inp, alpha=1.67):
+        """MultiRes block: three chained 3x3 convolutions (widths 1/6, 1/3, 1/2 of alpha*u) concatenated and added to a 1x1 shortcut."""
         w = alpha * u
         shortcut = SegmentationUNet.conv2d_bn(
             inp,
@@ -847,6 +879,7 @@ class SegmentationUNet:
 
     @staticmethod
     def res_path(filters, length, inp):
+        """Residual path of `length` convolution blocks applied to the encoder skip connection."""
         shortcut = SegmentationUNet.conv2d_bn(inp, filters, 1, 1, activation=None, padding="same")
         out = SegmentationUNet.conv2d_bn(inp, filters, 3, 3, activation="relu", padding="same")
         out = keras.layers.add([shortcut, out])
@@ -863,6 +896,11 @@ class SegmentationUNet:
 
     @staticmethod
     def build_multires_unet(inputs, output_channels=1, conv_filters=16):
+        """Build the MultiResUNet graph on `inputs` (H, W, 1).
+
+        The input is reflection-padded to a multiple of 16 and the output cropped back
+        to (H, W, output_channels); sigmoid for one channel, softmax otherwise.
+        """
         filters = conv_filters
         padding_height = ((2 ** 4 - inputs.shape[1] % 2 ** 4) % 2 ** 4)
         padding_width = ((2 ** 4 - inputs.shape[2] % 2 ** 4) % 2 ** 4)
@@ -937,6 +975,11 @@ class SegmentationUNet:
 
     @staticmethod
     def build_unetpp(inputs, output_channels=1, conv_filters=16):
+        """Build the nested U-Net++ graph (depth 4, dense skip connections) on `inputs` (H, W, 1).
+
+        The input is reflection-padded to a multiple of 16 and the output cropped back
+        to (H, W, output_channels); sigmoid for one channel, softmax otherwise.
+        """
         depth = 4
         base_filters = conv_filters
         padding_height = ((2 ** depth - inputs.shape[1] % 2 ** depth) % 2 ** depth)

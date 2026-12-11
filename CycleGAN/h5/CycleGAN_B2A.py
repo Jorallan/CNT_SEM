@@ -1,7 +1,7 @@
 """
 B → A inference (masks → synthetic SEM) with automatic loader selection:
 
-- .keras          -> CycleGAN_Inf_keras.py
+- .keras          -> CycleGAN/keras/CycleGAN_Inference.py
 - .weights.h5/.h5 -> CycleGAN_Inf_h5.py
 
 Run from the CNT_SEM repo root, e.g.
@@ -103,6 +103,7 @@ def _select_infer_fn(model_path: str):
 
 
 def write_readme_with_model_config(out_dir: str, model_path: str):
+    """Write readme.txt into `out_dir` with the checkpoint path and the config.yaml found next to it."""
     os.makedirs(out_dir, exist_ok=True)
     readme_path = os.path.join(out_dir, "readme.txt")
 
@@ -247,6 +248,12 @@ def _overlay_mask_on_sem_gray(sem_gray: np.ndarray, mask_u8: np.ndarray) -> np.n
 
 
 def postproc_and_overlays(mask_dir: str, out_dir: str):
+    """Post-process the generated SEM images in `out_dir` using the masks in `mask_dir`.
+
+    Writes `postproc/<stem>.png` (soft background wash outside the dilated mask)
+    and `overlay/<stem>_overlay.png` (mask outline on the SEM). Images without a
+    matching mask are skipped.
+    """
     post_dir = os.path.join(out_dir, "postproc")
     overlay_dir = os.path.join(out_dir, "overlay")
     os.makedirs(post_dir, exist_ok=True)
@@ -292,6 +299,7 @@ def postproc_and_overlays(mask_dir: str, out_dir: str):
 
 
 def parse_args():
+    """Parse the command line (--mask-dir, --out-dir, --model, --min-overlap, --cpu, --no-postproc)."""
     ap = argparse.ArgumentParser(
         description="CycleGAN B->A inference: binary masks -> synthetic SEM.")
     ap.add_argument("--mask-dir", default=MASK_DIR,
@@ -313,6 +321,7 @@ def parse_args():
 
 
 def main():
+    """Generate synthetic SEM from masks (B -> A) with a trained checkpoint, then optionally post-process and write overlays."""
     args = parse_args()
 
     mask_dir = _abs_from_root(args.mask_dir)

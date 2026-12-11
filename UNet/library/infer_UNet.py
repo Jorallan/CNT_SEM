@@ -30,6 +30,7 @@ except ImportError as exc:
 
 
 def parse_args():
+    """Parse the command line (--checkpoint, --run, --config, --input-dir, --output-dir, --device)."""
     parser = argparse.ArgumentParser(description="Run tiled inference for a package-based UNet lines model.")
     parser.add_argument(
         "--checkpoint",
@@ -66,11 +67,13 @@ def parse_args():
 
 
 def resolve_repo_path(path_str):
+    """Resolve a path against the repository root unless it is absolute."""
     path = Path(path_str)
     return path if path.is_absolute() else (ROOT_DIR / path).resolve()
 
 
 def resolve_run_path(run):
+    """Resolve a run folder given as an absolute path, a repo-relative path or a name under UNet/library/runs."""
     path = Path(run)
     if path.is_absolute():
         return path
@@ -81,6 +84,7 @@ def resolve_run_path(run):
 
 
 def find_checkpoint_in_run(run_dir):
+    """Return best.pt (else last.pt) in a run folder, or None."""
     for filename in CHECKPOINT_PRIORITY:
         candidate = Path(run_dir) / filename
         if candidate.is_file():
@@ -89,6 +93,7 @@ def find_checkpoint_in_run(run_dir):
 
 
 def resolve_checkpoint(args):
+    """Pick the checkpoint from --checkpoint, --run, or the newest run that has one."""
     if args.checkpoint:
         checkpoint = resolve_repo_path(args.checkpoint)
         if not checkpoint.is_file():
@@ -114,6 +119,7 @@ def resolve_checkpoint(args):
 
 
 def resolve_root_dir(root_dir):
+    """Resolve a config `root_dir` ('.' or empty means the repository root)."""
     if root_dir in {None, "", "."}:
         return ROOT_DIR
     path = Path(root_dir)
@@ -121,11 +127,13 @@ def resolve_root_dir(root_dir):
 
 
 def load_repo_config(config_path):
+    """Load the JSON config used for default input/output folders, or {} if it does not exist."""
     path = resolve_repo_path(config_path)
     return helpers.load_json(path) if path.is_file() else {}
 
 
 def build_model(config):
+    """Build the segmentation_models_pytorch model from the config stored in the checkpoint (no pretrained weights are downloaded)."""
     model_cfg = config["model"]
     architecture = model_cfg["architecture"].lower()
     common_kwargs = dict(
@@ -143,6 +151,7 @@ def build_model(config):
 
 
 def predict_single_image(model, image, tile_hw, overlap, device):
+    """Tiled probability prediction for one image in [0, 1]; `tile_hw` is (H, W), `overlap` in pixels; returns a float32 map of sigmoid outputs."""
     def _predict_tile(tile):
         tensor = torch.from_numpy(tile[None, None, :, :].astype(np.float32)).to(device)
         with torch.no_grad():
@@ -154,6 +163,12 @@ def predict_single_image(model, image, tile_hw, overlap, device):
 
 
 def main():
+    """Run tiled inference on a folder of SEM images.
+
+    For each image writes <stem>_raw.tif (probabilities), <stem>.png (binary
+    0/255 at the checkpoint's threshold) and overlays in overlay_raw/ and
+    overlay_binary/, plus inference_config.json.
+    """
     args = parse_args()
     checkpoint_path = resolve_checkpoint(args)
     checkpoint = torch.load(checkpoint_path, map_location="cpu")

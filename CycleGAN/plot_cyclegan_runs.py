@@ -18,6 +18,7 @@ OUT.mkdir(exist_ok=True)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 def csv_data(path: Path):
+    """Read a run's training_log.csv; return (1-based epochs, [(epoch, ckpt_score)] for rows with a score, whether a ckpt_score column exists)."""
     epochs, scores, has_score = [], [], False
     with path.open(newline="") as fh:
         rows = csv.DictReader(fh, delimiter=";")
@@ -32,6 +33,7 @@ def csv_data(path: Path):
     return epochs, scores, has_score
 
 def run_stdout(run: Path):
+    """Find the SLURM stdout file in logs/cyclegan_jobs that mentions this run folder or its config file name (best match), or None."""
     cfg_path = run / "config.yaml"
     cfg = yaml.safe_load(cfg_path.read_text()) if cfg_path.exists() else {}
     cfg_name = Path(str((cfg or {}).get("config_yaml_path", ""))).name
@@ -44,6 +46,7 @@ def run_stdout(run: Path):
     return max(hits)[1] if hits else None
 
 def epoch_times(path: Path | None):
+    """Parse per-epoch seconds from a Keras progress log (lines ending the 100/100 step bar); empty list if no log."""
     if not path:
         return []
     text = ANSI.sub("", path.read_text(errors="ignore")).replace("\b", "")
@@ -57,11 +60,13 @@ def epoch_times(path: Path | None):
     return times
 
 def polish(ax):
+    """Light axis styling: grid, no top/right spines."""
     ax.grid(alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
 
 def draw(run: Path, axes):
+    """Plot the checkpoint score and epoch time of one run on two axes; returns (n epochs, n scores, n times, mean epoch seconds)."""
     epochs, scores, has_score = csv_data(run / "training_log.csv")
     times = epoch_times(run_stdout(run))
     if scores:
@@ -82,6 +87,7 @@ def draw(run: Path, axes):
     return len(epochs), len(scores), len(times), (sum(times) / len(times) if times else None)
 
 def main():
+    """Plot every run in CycleGAN/Models that has a training_log.csv: one overview figure and one PNG per run, under CycleGAN/Models/plots."""
     runs = sorted(p for p in MODELS.iterdir() if (p / "training_log.csv").exists())
     fig, grid = plt.subplots(len(runs), 2, figsize=(15, 3.5 * len(runs)), constrained_layout=True)
     print("run,csv_epochs,scores,time_epochs,avg_time_s")

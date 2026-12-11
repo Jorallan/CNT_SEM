@@ -85,6 +85,7 @@ MODEL_CONFIGS = {
 
 
 def parse_args():
+    """Parse the command line (--model unet|unetpp, --input-dir, --output-dir, --model-path, --tile-images, --threshold, --min-overlap, --watershed-lines, --min-distance, --cpu)."""
     parser = argparse.ArgumentParser(
         description="Run local CNT_SEM U-Net or U-Net++ line inference."
     )
@@ -166,6 +167,7 @@ def resolve_latest_checkpoint(model_dir_abs):
 
 
 def build_unet(args, model_path_abs):
+    """Create a SegmentationUNet configured for inference (512x512 tiles) and return (unet, absolute input dir, absolute output dir); filters are read from the run's config when available."""
     model_cfg = MODEL_CONFIGS[args.model]
     input_dir_abs = helpers.to_abs_path(
         ROOT_DIR,
@@ -222,6 +224,7 @@ def should_use_gpu(args):
 
 
 def inference_params(args):
+    """Collect the inference settings into a dict for the output readme."""
     return {
         "KERAS_BACKEND": os.environ.get("KERAS_BACKEND", ""),
         "model": args.model,
@@ -241,6 +244,11 @@ def inference_params(args):
 
 
 def main():
+    """Run local U-Net / U-Net++ inference on a folder of SEM images.
+
+    Uses --model-path or the newest local checkpoint, writes raw probability maps
+    (<stem>_raw.tif), segmented masks and overlays, plus a readme with the settings.
+    """
     args = parse_args()
     model_cfg = MODEL_CONFIGS[args.model]
     model_dir_abs = helpers.to_abs_path(ROOT_DIR, model_cfg["models_dir"])

@@ -74,6 +74,7 @@ if not os.path.isabs(CONFIG_PATH):
 # -----------------------------------------------------------
 
 def load_config(path: str):
+    """Read the YAML config at `path` and return it as a dict (raises if the file is missing)."""
 
     if not os.path.isfile(path):
         raise FileNotFoundError(f"config.yaml not found at: {path}")
@@ -178,6 +179,7 @@ IMG_EXT = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 
 
 def list_images(directory):
+    """Return the sorted image files (png, jpg, tif, bmp) directly inside `directory`."""
 
     return [
         f for f in sorted(glob.glob(os.path.join(directory, "*")))
@@ -186,6 +188,7 @@ def list_images(directory):
 
 
 def clear_directory(directory):
+    """Delete all regular files directly inside `directory`."""
 
     for f in glob.glob(os.path.join(directory, "*")):
         if os.path.isfile(f):
@@ -210,6 +213,11 @@ def ensure_test_set(train_dir, test_dir, k=20):
 # -----------------------------------------------------------
 
 def build_trainA():
+    """Tile the real SEM images into trainA (and a held-out testA).
+
+    Tiles brighter than SEM_FG_RATIO x the image mean are kept; darker
+    background tiles are kept with probability SEM_BG_KEEP_PROB.
+    """
 
     print("[dataset] Building trainA from SEM images")
 
@@ -237,10 +245,9 @@ def build_trainA():
             min_overlap=0
         )
 
-        # tile_image min-max stretches each tile to (0,255) by default, so a
-        # tile mean is NOT on the same scale as the mean of the source image.
-        # Comparing the two (the old behaviour) rejected 90 of 117 tiles and
-        # left the real-SEM domain at 27 examples. Reference the tiles instead.
+        # tile_image min-max stretches each tile to (0,255), so a tile mean is not
+        # on the same scale as the mean of the source image. The foreground test
+        # therefore compares tile means with the mean of the tile means.
         tile_means = [float(np.mean(t)) for t in tiles]
         img_mean = float(np.mean(tile_means)) if tile_means else 0.0
 
@@ -277,6 +284,7 @@ def build_trainA():
 # -----------------------------------------------------------
 
 def build_trainB():
+    """Cut the binary masks (threshold > 127) into non-overlapping tiles for trainB, up to `num_simulated_masks`, and hold out a testB set."""
 
     print("[dataset] Building trainB from masks")
 
@@ -322,6 +330,7 @@ def build_trainB():
 # -----------------------------------------------------------
 
 def sanitize_dataset():
+    """If `tiling.sanitize_tile_size` is set, resize every tile in the four dataset folders to the configured tile size (nearest neighbour)."""
 
     if not SANITIZE_TILE_SIZE:
         return
@@ -375,8 +384,8 @@ cycle_gan = CycleGAN.CycleGAN(
         # `cyclegan:`, so they are merged in from CFG["run"] here.
         **CFG.get("run", {}),
         "dataset_root": DATA_ROOT,
-        "config_yaml_path": CONFIG_PATH,   # <-- ADDED: enables copying config into Models/<run>/...
-        "run_prefix": RUN_PREFIX,          # <-- OPTIONAL: makes run id explicit in saved config
+        "config_yaml_path": CONFIG_PATH,   # copied into Models/<run>/
+        "run_prefix": RUN_PREFIX,          # run id, stored in the saved config
     }
 )
 

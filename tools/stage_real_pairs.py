@@ -58,6 +58,7 @@ LINES_THICKNESS = 1          # same as the generator's LINES_THICKNESS
 
 
 def gt_key(d: Path) -> str:
+    """Return the GT_TO_SEM key (for example 'B58-B3-S2_100') that the annotation folder name starts with; KeyError if none matches."""
     for k in GT_TO_SEM:
         if d.name.startswith(k):
             return k
@@ -65,6 +66,11 @@ def gt_key(d: Path) -> str:
 
 
 def main() -> None:
+    """Copy the real SEM images and their rasterised centreline labels into `<pair-root>/sem` and `<pair-root>/masks`.
+
+    `--exclude` holds annotations out for scoring, `--repeat` oversamples the real pairs,
+    `--dry-run` only reports. Labels are drawn from the annotator's centerlines JSON.
+    """
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pair-root", default="Datasets/nn_UNet_training/1p66_cal",

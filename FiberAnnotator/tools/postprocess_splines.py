@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATASETS_DIR = PROJECT_ROOT / "Datasets"
 ANN_BASE = DATASETS_DIR / "processed" / "annotator"
 
-IMAGE_DIR = str(ANN_BASE)                 # where your images live
+IMAGE_DIR = str(ANN_BASE)                 # folder with the annotated images
 SPLINE_CSV_DIR = str(ANN_BASE / "csv")    # spline CSVs from FiberAnnotator
 MASK_OUT_DIR = str(ANN_BASE / "masks")    # one binary mask per fibre
 OVERLAY_OUT_DIR = str(ANN_BASE / "overlays")  # original + coloured fibres
@@ -78,12 +78,14 @@ def read_spline_csv(path):
 # GEOMETRY / METRICS
 # ----------------------------------------------------------------------
 def polyline_length(coords):
+    """Length of an (N, 2) polyline in px."""
     diffs = np.diff(coords, axis=0)
     seg_lengths = np.linalg.norm(diffs, axis=1)
     return float(seg_lengths.sum())
 
 
 def tortuosity(coords):
+    """Arc length divided by end-to-end distance of a polyline (1.0 if degenerate)."""
     if len(coords) < 2:
         return 1.0
     L = polyline_length(coords)
@@ -277,7 +279,7 @@ def make_fiber_mask_watershed(coords, width_init, img_gray, band_factor=3.0):
     mask_crop = cv2.bitwise_or(mask_crop, safety)
 
     # ------------------------------------------------------------------
-    # NEW: clamp local half-width using distance to centreline
+    # Clamp local half-width using distance to centreline
     #      → prunes protrusions that stray far from the spline
     # ------------------------------------------------------------------
     if width_init > 0:
@@ -299,7 +301,7 @@ def make_fiber_mask_watershed(coords, width_init, img_gray, band_factor=3.0):
         mask_crop[too_far] = 0
 
     # ------------------------------------------------------------------
-    # NEW: prune thin protrusions outside the safety tube by a light
+    # Prune thin protrusions outside the safety tube by a light
     #      erosion that does NOT touch the core tube itself
     # ------------------------------------------------------------------
     outer = mask_crop.copy()
@@ -372,6 +374,7 @@ def build_overlay(image_bgr, masks):
 
 
 def save_hist(data, title, xlabel, out_name, bins=30):
+    """Save a histogram of `data` with `bins` bins to `out_name` (PNG, 200 dpi); skips empty data with a warning."""
     if not data:
         print(f"[WARN] No data for {title}")
         return
@@ -390,6 +393,7 @@ def save_hist(data, title, xlabel, out_name, bins=30):
 # MAIN
 # ----------------------------------------------------------------------
 def main():
+    """Rasterise every annotated spline of the images in IMAGE_DIR with a watershed, then write the per-fibre masks, overlays, a COCO JSON and the width, length, tortuosity and curvature histograms."""
     # Accept common image extensions
     exts = ("*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.bmp")
     image_files = []

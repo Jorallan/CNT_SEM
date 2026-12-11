@@ -153,6 +153,7 @@ BRANCH_DIRS=[os.path.join(ORIENT_ROOT,f"branch_{k}") for k in range(1,NUM_BRANCH
 INSTANCES_DIR=os.path.join(ORIENT_ROOT,"instances")
 
 def set_orient_root(path):
+    """Set the output root and derive the merge_full, merge_full_color, merge_lines, branch_1..N and instances folders from it."""
     global ORIENT_ROOT, MERGE_FULL_DIR, MERGE_FULL_COLOR_DIR, MERGE_LINES_DIR, BRANCH_DIRS, INSTANCES_DIR
     ORIENT_ROOT=str(path)
     MERGE_FULL_DIR=os.path.join(ORIENT_ROOT,"merge_full")
@@ -231,6 +232,7 @@ PRESETS={
 ACTIVE_PRESET="legacy_0"
 
 def apply_preset(name):
+    """Copy every key of PRESETS[name] into the module globals and point the output root at Datasets/raw/masks/<orient_subdir>."""
     global ACTIVE_PRESET
     cfg=PRESETS[name]
     for key,val in cfg.items():
@@ -244,13 +246,16 @@ apply_preset(ACTIVE_PRESET)
 
 # ============================= UTILS ========================================
 def ensure_dirs():
+    """Create the output folders if they do not exist."""
     for d in [ORIENT_ROOT,MERGE_FULL_DIR,MERGE_FULL_COLOR_DIR,MERGE_LINES_DIR,INSTANCES_DIR,*BRANCH_DIRS]:
         os.makedirs(d, exist_ok=True)
 
 def jwrite(path,obj):
+    """Write `obj` to `path` as indented UTF-8 JSON."""
     with open(path,"w",encoding="utf-8") as f: json.dump(obj,f,indent=2)
 
 def zoom_geom():
+    """Draw a random zoom factor from ZOOM_RANGE and return (zoom, length range, width range) in px, scaled by the zoom where the SCALE_*_WITH_ZOOM switches are on."""
     z=np.random.uniform(*ZOOM_RANGE)
     w0,w1=BASE_WIDTH_RANGE;  l0,l1=BASE_LENGTH_RANGE
     wr=(w0*z,w1*z) if SCALE_WIDTH_WITH_ZOOM else (w0,w1)
@@ -377,15 +382,18 @@ def iter_branch_runs(axis_f):
             start=i
 
 def draw_branch_segments(branch_masks, axis_f, thickness):
+    """Draw each constant-tangent-bin run of `axis_f` into its orientation-bin mask (value 255)."""
     for k,seg in iter_branch_runs(axis_f):
         draw_poly(branch_masks[k], seg, 255, thickness)
 
 def draw_poly(img, axis_f, color, thickness):
+    """Draw the float polyline `axis_f` ((N,2) x,y px) into `img` as an anti-aliased stroke of the given `thickness`, with SHIFT_BITS of sub-pixel precision."""
     s=1<<int(SHIFT_BITS)
     pts=np.round(np.asarray(axis_f,np.float32)*s).astype(np.int32)
     cv2.polylines(img,[pts],False,color,thickness=int(thickness),lineType=cv2.LINE_AA,shift=int(SHIFT_BITS))
 
 def raster_mask(axis_f,H,W,th):
+    """Rasterise a polyline of thickness `th` on an (H, W) canvas and return a boolean mask, binarised at MASK_BINARIZE_THR."""
     tmp=np.zeros((H,W),np.uint8); draw_poly(tmp,axis_f,255,th)
     return tmp>MASK_BINARIZE_THR
 
@@ -395,12 +403,17 @@ def stroke_thickness(width_px):
 
 # ======================= START SAMPLING / HOLES =============================
 def tile_probs(coverage, gr,gc,alpha):
+    """Coarse-grain `coverage` to a (gr, gc) grid and return (flattened start probabilities, gr, gc).
+
+    Emptier tiles get higher weight, ~ (1/coverage)**alpha; the probabilities are None if all weights vanish.
+    """
     cov=cv2.resize(coverage.astype(np.float32),(gc,gr),interpolation=cv2.INTER_AREA)
     inv=1.0/(cov+1e-3); inv/=inv.max()+1e-9
     w=(inv**float(alpha)); s=float(w.sum())
     return None if s<=0 else (w/s).ravel(), gr, gc
 
 def sample_from_tile(H,W,margin,gr,gc,idx):
+    """Pick a uniform (x, y) start point inside grid tile `idx`, clipped to the image margin."""
     r,c=idx//gc, idx%gc
     x0,x1=c*(W/gc),(c+1)*(W/gc); y0,y1=r*(H/gr),(r+1)*(H/gr)
     x0,x1=max(x0,margin),min(x1,W-margin); y0,y1=max(y0,margin),min(y1,H-margin)
@@ -408,6 +421,7 @@ def sample_from_tile(H,W,margin,gr,gc,idx):
     return float(np.random.uniform(x0,x1)), float(np.random.uniform(y0,y1))
 
 def choose_start(H,W,margin,coverage):
+    """Choose a bundle start point (x, y): from an emptiness-weighted tile when USE_TILE_BASED_START is on, otherwise uniform inside the margin."""
     if (not USE_TILE_BASED_START) or coverage is None:
         return float(np.random.uniform(margin,W-margin)), float(np.random.uniform(margin,H-margin))
     p,gr,gc=tile_probs(coverage, UNIFORMITY_GRID[0],UNIFORMITY_GRID[1], UNIFORMITY_ALPHA)
@@ -416,6 +430,7 @@ def choose_start(H,W,margin,coverage):
     return sample_from_tile(H,W,margin,gr,gc,idx)
 
 def choose_start_on_edge_band(H,W,margin):
+    """Choose a start point (x, y) in a 1 px band just inside the margin on a random image side."""
     # sample on the reachable edge band, not the true border
     band = int(margin)
     side = np.random.randint(0,4)
@@ -434,6 +449,7 @@ def choose_start_on_edge_band(H,W,margin):
     return x,y
 
 def biggest_hole(H,W,margin,covered_mask):
+    """Return (x, y, radius) of the largest empty disc in the image (distance transform of the uncovered area, margin excluded); radius 0 if none."""
     empty=(~covered_mask).astype(np.uint8)*255
     empty=cv2.morphologyEx(empty,cv2.MORPH_OPEN,np.ones((3,3),np.uint8),iterations=1)
     dist=cv2.distanceTransform(empty,cv2.DIST_L2,5)
@@ -447,6 +463,12 @@ def biggest_hole(H,W,margin,covered_mask):
 # ========================= PATH GENERATION ==================================
 def generate_path(H,W,theta0,target_len,step,curv_std,curv_max_deg,margin,corr_steps,start_xy,
                   stop_turns=None, stop_self=False, self_dist=6.0, check_every=3):
+    """Generate one bundle axis as an (N, 2) float32 polyline of x, y px.
+
+    The heading follows an Ornstein-Uhlenbeck curvature process (std `curv_std`, correlation
+    `corr_steps` steps, per-step clip `curv_max_deg`), advancing `step` px per step up to
+    `target_len`. Optional stops: net turn `stop_turns` (full turns) and self-approach.
+    """
     n_steps=max(20,int(target_len/step))
     x,y=start_xy
     x=float(np.clip(x,margin,W-margin)); y=float(np.clip(y,margin,H-margin))
@@ -503,20 +525,24 @@ def generate_path(H,W,theta0,target_len,step,curv_std,curv_max_deg,margin,corr_s
 
 # ========================= ENDPOINT RULE ====================================
 def edge_band_ok(x,y,H,W,margin):
+    """True if (x, y) lies within the margin band (plus END_EDGE_PX) of any image edge."""
     band = int(margin) + int(END_EDGE_PX)
     return (x<=band) or (y<=band) or (x>=W-1-band) or (y>=H-1-band)
 
 def touch_mask_from_existing(existing_cov_u8, radius_px):
+    """Dilate the existing coverage (uint8) by `radius_px`; the result marks where a new endpoint counts as touching a bundle."""
     if existing_cov_u8.max()==0: return existing_cov_u8.astype(bool)
     r=max(1,int(radius_px))
     k=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*r+1,2*r+1))
     return (cv2.dilate(existing_cov_u8, k, iterations=1) > 0)
 
 def endpoint_ok(pt, touch_mask, H, W, margin):
+    """True if the endpoint `pt` is in the edge band or on an existing bundle (`touch_mask`)."""
     x=int(np.clip(round(float(pt[0])),0,W-1)); y=int(np.clip(round(float(pt[1])),0,H-1))
     return edge_band_ok(x,y,H,W,margin) or bool(touch_mask[y,x])
 
 def heading_from_end(pts, end):
+    """Outward heading in radians at the 'tail' (last point) or 'head' (first point) of the polyline `pts`."""
     if pts.shape[0] < 2: return 0.0
     if end == "tail":
         p0, p1 = pts[-2], pts[-1]
@@ -527,6 +553,7 @@ def heading_from_end(pts, end):
 def extend_from_endpoint(H,W,pts,end,theta_init,step,curv_std,curv_max_deg,margin,corr_steps,
                          stop_turns, stop_self, self_dist, check_every,
                          touch_mask, max_steps):
+    """Grow the polyline at its 'tail' or 'head' with the same curvature process until the endpoint is valid or `max_steps` is reached. Returns the extended array."""
     if pts.shape[0] < 2: return pts
     max_rad=np.deg2rad(curv_max_deg)
     corr_steps=max(1.0,float(corr_steps))
@@ -584,6 +611,7 @@ def extend_from_endpoint(H,W,pts,end,theta_init,step,curv_std,curv_max_deg,margi
     return np.vstack([pts, new_pts]) if end=="tail" else np.vstack([new_pts[::-1], pts])
 
 def trim_until_ok(pts, end, touch_mask, H, W, margin):
+    """Shorten the polyline from the given end until the endpoint is valid; None if it would drop below END_TRIM_MIN_PTS points."""
     if pts.shape[0] < 2: return pts
     while pts.shape[0] > END_TRIM_MIN_PTS:
         pt = pts[-1] if end=="tail" else pts[0]
@@ -595,6 +623,10 @@ def enforce_endpoint_rule(axis, H, W, margin, existing_cov_bool, thickness,
                           step_px, curv_std, curv_max_deg, corr_steps,
                           stop_turns, stop_self, self_dist, check_every,
                           p_free=0.0):
+    """Make both ends of `axis` terminate on an image edge or on an existing bundle by extending, then trimming.
+
+    Each end is left free with probability `p_free`. Returns the new axis, or None if the bundle is rejected.
+    """
     r_touch = int(max(1, int(thickness/2) + int(END_TOUCH_EXTRA_PX)))
     existing_u8 = (existing_cov_bool.astype(np.uint8) * 255)
     touch_mask = touch_mask_from_existing(existing_u8, r_touch)
@@ -682,6 +714,12 @@ def write_plecta_scene(idx, H, W, lines, full, recs, scene_seed):
     })
 
 def draw_one(idx,H,W,scene_seed=None):
+    """Generate image number `idx` of size (H, W) and write all of its outputs.
+
+    Deposits bundles until the target coverage is reached, then writes the branch masks,
+    merge_full, merge_full_color, merge_lines, the instances JSON and (optionally) the
+    PLECTA scene, named cnt_orient_<idx:04d>_*.
+    """
     bm=[np.zeros((H,W),np.uint8) for _ in range(NUM_BRANCHES)]
     full=np.zeros((H,W),np.uint8); fullc=np.zeros((H,W,3),np.uint8); lines=np.zeros((H,W),np.uint8)
     cov=np.zeros((H,W),np.uint16)
@@ -827,6 +865,7 @@ def draw_one(idx,H,W,scene_seed=None):
 
 # ================================ RUN =======================================
 def parse_args():
+    """Parse the command line (--preset, --output, --n, --seed, width/length/zoom overrides, --target-empty, --plecta-export)."""
     ap=argparse.ArgumentParser(
         description="Generate synthetic CNT orientation masks.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -914,6 +953,7 @@ def _write_generation_params(H, W):
         return out_json
 
 def main():
+    """Apply the preset and CLI overrides, write generation_params.yaml and generate N_IMAGES mask sets."""
     args=parse_args()
     apply_preset(args.preset)
 

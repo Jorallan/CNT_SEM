@@ -101,6 +101,7 @@ CFG = SimpleNamespace(
 # ============================================================
 
 def list_images(folder: str):
+    """Sorted image paths in `folder`; raises FileNotFoundError if there are none."""
     paths = iter_image_files(folder, IMG_EXTS)
     if not paths:
         raise FileNotFoundError(f"No images found in {folder}")
@@ -187,6 +188,7 @@ def resize_if_requested(gray: np.ndarray, target_h: int, target_w: int) -> np.nd
 
 def accumulate_stats(gray: np.ndarray,
                      accum: Dict[str, float]):
+    """Add the pixel count, sum, sum of squares, min and max of a gray image to the running `accum` dict."""
     g = gray.astype(np.float32)
     n = g.size
     accum["count"] += n
@@ -197,6 +199,7 @@ def accumulate_stats(gray: np.ndarray,
 
 
 def finalize_stats(accum: Dict[str, float]) -> Dict[str, float]:
+    """Turn the accumulated sums into mean, std, min, max and num_pixels."""
     n = accum["count"]
     if n == 0:
         return {"mean": 0.0, "std": 0.0, "min": 0, "max": 0, "num_pixels": 0}
@@ -416,6 +419,11 @@ def second_pass_process_domain(in_dir: str,
 # ============================================================
 
 def main():
+    """Normalise the real and synthetic SEM folders and write stats.json files.
+
+    'joint' mode shares one percentile range between both domains; 'separate' mode
+    normalises each on its own. Settings come from the CONFIG section.
+    """
     cfg = CFG
 
     os.makedirs(DATASET_ROOT, exist_ok=True)

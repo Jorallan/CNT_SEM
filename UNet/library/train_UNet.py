@@ -29,6 +29,7 @@ except ImportError as exc:
 
 
 def parse_args():
+    """Parse the command line (--config: path of the JSON config)."""
     parser = argparse.ArgumentParser(description="Train a package-based UNet/UNet++ SEM lines model.")
     parser.add_argument(
         "--config",
@@ -39,6 +40,7 @@ def parse_args():
 
 
 def build_train_transform(config):
+    """Albumentations pipeline for training: pad/random crop to `data.crop_size`, flips, rotate-90, small affine, brightness/contrast and Gaussian noise, with probabilities from `augmentation`."""
     crop_h, crop_w = config["data"]["crop_size"]
     aug = config["augmentation"]
     return A.Compose(
@@ -69,6 +71,7 @@ def build_train_transform(config):
 
 
 def build_val_transform(config):
+    """Albumentations pipeline for validation: pad and centre-crop to `data.crop_size`."""
     crop_h, crop_w = config["data"]["crop_size"]
     return A.Compose(
         [
@@ -79,6 +82,11 @@ def build_val_transform(config):
 
 
 class SemLineDataset(Dataset):
+    """Torch dataset of (SEM image, line mask) pairs.
+
+    Items are dicts with `image` and `mask` float tensors of shape (1, H, W)
+    (image in [0, 1], mask in {0, 1}) and the two source paths.
+    """
     def __init__(self, pairs, contrast_percentiles, transform=None):
         self.pairs = list(pairs)
         self.contrast_percentiles = contrast_percentiles
@@ -118,6 +126,7 @@ class SemLineDataset(Dataset):
 
 
 def soft_dice_loss(logits, targets, eps=1e-7):
+    """1 - mean soft Dice between sigmoid(logits) and binary targets, over (N, 1, H, W) tensors."""
     probs = torch.sigmoid(logits)
     dims = (1, 2, 3)
     intersection = (probs * targets).sum(dim=dims)
@@ -127,6 +136,7 @@ def soft_dice_loss(logits, targets, eps=1e-7):
 
 
 def binary_dice_score(logits, targets, eps=1e-7):
+    """Mean Dice score between targets and the logits thresholded at probability 0.5 (a float)."""
     probs = torch.sigmoid(logits)
     preds = (probs >= 0.5).float()
     dims = (1, 2, 3)
@@ -137,6 +147,7 @@ def binary_dice_score(logits, targets, eps=1e-7):
 
 
 def build_model(config):
+    """Build the segmentation_models_pytorch Unet or UnetPlusPlus named in `config['model']` (1 input channel, 1 output logit, no final activation)."""
     model_cfg = config["model"]
     architecture = model_cfg["architecture"].lower()
     common_kwargs = dict(
@@ -154,6 +165,7 @@ def build_model(config):
 
 
 def make_run_dir(config):
+    """Create run_root/<timestamp>_<architecture>_<encoder>/ with a previews/ subfolder and return its path."""
     root_dir = config["paths"].get("root_dir", ".")
     run_root = helpers.resolve_path(root_dir, config["paths"]["run_root"])
     run_name = f"{helpers.timestamp()}_{config['model']['architecture']}_{config['model']['encoder_name']}"
@@ -164,6 +176,7 @@ def make_run_dir(config):
 
 
 def save_preview(model, batch, device, out_path):
+    """Save a strip of input, ground-truth mask, predicted probability and overlay for the first image of `batch`."""
     model.eval()
     with torch.no_grad():
         image = batch["image"][:1].to(device)
@@ -194,6 +207,12 @@ def save_preview(model, batch, device, out_path):
 
 
 def train():
+    """Train the model described by the JSON config and write a run folder.
+
+    Per epoch: logs train/val loss and val Dice to training_log.csv, saves
+    last.pt (every epoch) and best.pt (best val Dice) with the config embedded,
+    and writes preview images every `training.preview_every` epochs.
+    """
     args = parse_args()
     config = helpers.load_json(args.config)
 

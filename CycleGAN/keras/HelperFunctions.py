@@ -15,6 +15,12 @@ from Measurements import Measure
 
 
 def tile_image(img, tile_size_w, tile_size_h, min_overlap=2, normalization_range=None, normalize_tiles_individually=True):
+    """Cut a (H, W, 1) image into overlapping tiles of tile_size_h x tile_size_w.
+
+    Tiles are spread evenly over the image with at least `min_overlap` pixels of
+    overlap. Returns float32 (n_tiles, tile_size_h, tile_size_w, 1), scaled to
+    `normalization_range` (per tile by default) or left unscaled if it is None.
+    """
     image_size_w = img.shape[1]
     image_size_h = img.shape[0]
 
@@ -63,6 +69,12 @@ def tile_image(img, tile_size_w, tile_size_h, min_overlap=2, normalization_range
 
 
 def stitch_image(img, image_size_w, image_size_h, min_overlap=2, manage_overlap_mode=2, return_8_bit_image=False):
+    """Reassemble tiles from `tile_image` into one (image_size_h, image_size_w, C) image.
+
+    `manage_overlap_mode`: 0 maximum, 1 average, 2 crop half of each overlap
+    (default). With `return_8_bit_image`, the result (assumed in [0, 1]) is
+    returned as uint8 in 0-255; otherwise float32.
+    """
     input_size_w = img.shape[2]
     input_size_h = img.shape[1]
 
@@ -142,6 +154,10 @@ def stitch_image(img, image_size_w, image_size_h, min_overlap=2, manage_overlap_
 
 
 def eight_to_four_connected(img):
+    """Break diagonal-only (8-connected) contacts in a label image so objects are 4-connected.
+
+    Modifies and returns `img`.
+    """
     if np.count_nonzero(img) > 2 or np.count_nonzero(img) < img.size - 2:  # If there are less than two 0 or 1 entries in the entire image just use the image as is
         for x in range(0, img.shape[0]-1):
             for y in range(0, img.shape[1]-1):
@@ -153,6 +169,7 @@ def eight_to_four_connected(img):
 
 
 def segment(image, threshold, watershed_lines, min_distance=9, use_four_connectivity=True):
+    """Label objects in a mask via Measure.segment (threshold, optional watershed lines), then make them 4-connected."""
     labels = Measurements.Measure.segment(image, threshold, watershed_lines, min_distance, darkBackground=True)
     if use_four_connectivity:
         labels = eight_to_four_connected(labels)
@@ -161,6 +178,14 @@ def segment(image, threshold, watershed_lines, min_distance=9, use_four_connecti
 
 
 def filter_gan_masks(img_path, msk_path, out_path, threshold_method=threshold_li, do_watershed_and_four_connectivity=True, gaussian_blur_amount=0.0, dark_background=True):
+    """Keep only the mask objects that are brighter (or darker) than a threshold of the matching SEM image.
+
+    For each file in `img_path`, reads the same-named mask from `msk_path`,
+    optionally splits touching objects, drops objects whose mean SEM intensity is
+    below `threshold_method(img)` (above it when `dark_background` is False) and
+    writes the filled contours to `out_path`. A positive `gaussian_blur_amount`
+    also blurs and overwrites the SEM image in `img_path`.
+    """
     for f in tqdm(os.listdir(img_path)):
         img = np.array(Image.open(os.path.join(img_path, f)), dtype='uint8')
         msk_file = os.path.join(msk_path, f)
@@ -191,6 +216,7 @@ def filter_gan_masks(img_path, msk_path, out_path, threshold_method=threshold_li
 
 
 def initialize_directories(root_dir, output_dir_cyclegan, output_dir_unet):
+    """Create the folders the CycleGAN pipeline expects below `root_dir`, plus the two output folders."""
     # WGAN
     wgan_dir = os.path.join(root_dir, 'WGAN')
     os.makedirs(os.path.join(wgan_dir, 'Output_Images'), exist_ok=True)
@@ -207,7 +233,7 @@ def initialize_directories(root_dir, output_dir_cyclegan, output_dir_unet):
     for sub in ('testA', 'testB', 'trainA', 'trainB'):
         os.makedirs(os.path.join(cycle_gan_dir, 'data', sub), exist_ok=True)
 
-    # main CycleGAN output dir you actually use (e.g. processed/cyclegan/...)
+    # CycleGAN output dir (e.g. processed/cyclegan/...)
     os.makedirs(output_dir_cyclegan, exist_ok=True)
 
     # UNet
@@ -223,6 +249,12 @@ def prepare_images_cycle_gan(
     num_simulated_masks=1000,
     dark_background=True,
 ):
+    """Tile raw SEM images into CycleGAN/data/trainA and testA under `root_dir`.
+
+    Tiles brighter than the image mean (dark background) are kept, up to 5 are
+    copied to testA, and random flipped crops are added until `num_simulated_masks`
+    tiles exist. Tiles are 8-bit and tile_size_w x tile_size_h pixels.
+    """
     # ---- 1) Load raw SEMs and keep their filenames ----
     input_imgs = load_and_preprocess_images(
         input_dir_or_filelist=input_dir_images,
@@ -340,6 +372,7 @@ def prepare_images_cycle_gan(
         )
 
 def get_image_file_paths_from_directory(directory):
+    """Return the sorted image file paths (tif, png, bmp, jpg, gif) in a folder, or [] if it does not exist."""
     if not os.path.isdir(directory):
         return []
     return [
@@ -356,6 +389,14 @@ def load_and_preprocess_images(
     output_channels=1,
     contrast_optimization_range=None,
 ):
+    """Load images into a float32 array (N, H, W, C) with C = `output_channels` (1 or 3).
+
+    `input_dir_or_filelist` is a folder, a single file or a list of files. Optional
+    percentile clipping (`contrast_optimization_range`), min-max scaling to
+    `normalization_range` (default [-1, 1]) and thresholding (`threshold_value`,
+    applied after scaling to [0, 1]). Pass normalization_range=None to keep raw
+    intensities.
+    """
     images = []
     if isinstance(input_dir_or_filelist, str) or isinstance(input_dir_or_filelist, os.PathLike):
         if os.path.isdir(input_dir_or_filelist):

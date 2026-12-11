@@ -12,7 +12,7 @@
 #
 # 2) If gan_loss="hinge":
 #    - label_smoothing_factor is ignored by the adversarial loss in this code.
-#    - gaussian_noise_value is STILL ACTIVE (it is a layer in the discriminator), so set it to 0 unless you want it.
+#    - gaussian_noise_value is STILL ACTIVE (it is a layer in the discriminator), so set it to 0 unless it is wanted.
 #
 # 3) If use_spectral_norm=true:
 #    - set use_r1=false
@@ -29,7 +29,7 @@
 #    - If enabled: multiscale_weight ~ 0.05-0.2 (0.5 is aggressive).
 # -----------------------------------------------------------------------------
 paths:
-  # 1) Point these to your RAW files
+  # 1) Raw inputs (relative to the repo root)
   raw_sem: "Datasets/raw/sem/corrected_2"
   raw_masks_bw: "Datasets/raw/masks/unet_orientation_7/merge_full"
 
@@ -75,8 +75,8 @@ cyclegan:
   cyclegan_early_stop: 0
   cyclegan_topk_k: 5
 
-  # Checkpoint realism score. These are the default full-score settings now that
-  # Inception weights are cached locally.
+  # Checkpoint realism score (KID on Inception features; needs torchmetrics[image]
+  # and the Inception weights, which are downloaded on first use).
   num_score_img: 20
   score_every: 1
   kid_subsets: 10
@@ -86,8 +86,8 @@ cyclegan:
   # ---------------------------------------------------------------------------
   # ARCHITECTURE (must match when loading weights)
   # ---------------------------------------------------------------------------
-  # NOTE: filters=128 makes D very strong (since D starts at 2*filters in your code).
-  # If you see BG hallucination, consider 64 as the next test.
+  # NOTE: filters=128 makes D very strong (D starts at 2*filters).
+  # If the generator hallucinates background texture, try 64.
   filters: 64
   num_downsampling_blocks_gen: 3
   num_residual_blocks_gen: 9
@@ -120,8 +120,8 @@ cyclegan:
   r1_interval: 8                         # Apply every N steps (cheaper than every step).
 
   # Legacy regularization
-  label_smoothing_factor: 0.0            # Ignored by hinge loss in your code.
-  gaussian_noise_value: 0.0              # Keep OFF for now (add later only if needed).
+  label_smoothing_factor: 0.0            # Ignored by hinge loss.
+  gaussian_noise_value: 0.0              # Keep off unless needed (LSGAN only).
 
   # ---------------------------------------------------------------------------
   # STRUCTURE / CONDITIONING HELPERS (mask -> SEM)

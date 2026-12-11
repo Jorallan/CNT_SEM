@@ -51,6 +51,7 @@ TARGET_COVERAGE = 0.4395          # manual annotation, and the generator's targe
 # --------------------------------------------------------------------------- #
 
 def load_gt() -> np.ndarray:
+    """Boolean ground-truth label image of the annotated 1.66 um frame (nonzero pixels of the *_labels.tif)."""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
     base = sorted(GT_DIR.glob("*_centerlines.json"))[0]
@@ -59,6 +60,7 @@ def load_gt() -> np.ndarray:
 
 
 def scores(pred: np.ndarray, gt: np.ndarray) -> Dict[str, float]:
+    """Pixel IoU, Dice, precision, recall and predicted coverage of boolean `pred` against `gt`."""
     tp = float(np.sum(pred & gt)); fp = float(np.sum(pred & ~gt)); fn = float(np.sum(~pred & gt))
     eps = 1e-9
     p = tp / (tp + fp + eps); r = tp / (tp + fn + eps)
@@ -67,6 +69,7 @@ def scores(pred: np.ndarray, gt: np.ndarray) -> Dict[str, float]:
 
 
 def median_width(pred: np.ndarray) -> float:
+    """Median bundle width in px: twice the distance-transform value along the skeleton of `pred` (0 for near-empty masks)."""
     from skimage.morphology import skeletonize
     b = pred.astype(np.uint8)
     if b.sum() < 50:
@@ -126,6 +129,7 @@ def predict_probabilities(run_dir: Path, sem_path: Path, out_dir: Path) -> np.nd
 
 
 def main() -> None:
+    """Run nnU-Net to get the foreground probability map (or load --prob-npy), sweep the decision threshold and write sweep.json and threshold_sweep.png under --out."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, help="nnU-Net run folder, e.g. UNet/adaptive/<run_folder>")
     ap.add_argument("--sem", default=str(DEFAULT_SEM))

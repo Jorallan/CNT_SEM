@@ -96,7 +96,7 @@ def _find_latest_run_checkpoint_h5(model_root: str) -> str:
 
 
 def _get_tile_size_from_cfg(cfg: dict) -> tuple[int, int]:
-    # Matches your YAML: tiling: tile_size: [512, 512]
+    # Reads config.yaml: tiling: tile_size: [H, W]
     tiling = cfg.get("tiling", {})
     if isinstance(tiling, dict):
         ts = tiling.get("tile_size", None)
@@ -252,6 +252,15 @@ def cyclegan_infer_folder(
     use_gpu: bool = True,
     invert_images: bool = False,
 ):
+    """Translate every image in a folder (or list of files) with a weights-only CycleGAN checkpoint.
+
+    `source_domain` "A"/"sem" runs gen_a (SEM -> mask), "B"/"mask" runs gen_b
+    (mask -> SEM). Inputs are scaled to [-1, 1]; images that differ from the
+    generator's fixed patch size are processed with a blended sliding window
+    (`min_overlap` as a fraction, or in pixels if >= 1). Outputs are mapped from
+    [-1, 1] to 0-255 (no per-image rescaling) and saved under the input file
+    names in `output_directory`.
+    """
     os.makedirs(output_directory, exist_ok=True)
 
     model = load_cyclegan_model_h5(model_path=model_path)

@@ -14,10 +14,12 @@ IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
 
 
 def repo_path(*parts: str) -> str:
+    """Join `parts` onto the repository root and return the path as a string."""
     return str(REPO_ROOT.joinpath(*parts))
 
 
 def iter_image_files(folder: str | Path, exts: Iterable[str] = IMAGE_EXTS) -> list[str]:
+    """Sorted paths of the files directly inside `folder` whose suffix is in `exts` (case-insensitive); empty list if the folder is missing."""
     root = Path(folder)
     allowed = {e.lower() for e in exts}
     if not root.is_dir():
@@ -26,6 +28,7 @@ def iter_image_files(folder: str | Path, exts: Iterable[str] = IMAGE_EXTS) -> li
 
 
 def imread_any(path: str | Path, flags: int = -1):
+    """Read an image with `cv2.imdecode`, so non-ASCII Windows paths work. `flags` are the cv2.IMREAD_* flags; returns None on failure."""
     import cv2
 
     path = Path(path)
@@ -39,6 +42,7 @@ def imread_any(path: str | Path, flags: int = -1):
 
 
 def imwrite_any(path: str | Path, img: np.ndarray) -> bool:
+    """Write `img` with `cv2.imencode` (extension of `path`, default .png) and create parent folders. Returns True on success."""
     import cv2
 
     path = Path(path)
@@ -52,6 +56,11 @@ def imwrite_any(path: str | Path, img: np.ndarray) -> bool:
 
 
 def to_gray_u8(img: np.ndarray | None) -> np.ndarray | None:
+    """Convert an image to 2-D uint8 gray, or return None for None/unsupported shapes.
+
+    BGR(A) is converted to gray; uint16 and float data are stretched between the
+    0.5 and 99.5 percentiles; other integer types are scaled by their dtype maximum.
+    """
     import cv2
 
     if img is None:

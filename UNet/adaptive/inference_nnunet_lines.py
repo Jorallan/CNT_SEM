@@ -84,9 +84,9 @@ REL_NNUNET_RUN_DIR: Optional[str] = None   # None -> newest run under the base d
 
 # --- Input SEM images you want to predict on (folder with images) ---
 # FOV-locked to 1.66 um, and to the same preprocessing variant the CycleGAN was
-# trained on (see CycleGAN/h5/configs/1p66micron_cal.yaml: raw_sem = corrected).
+# trained on (CycleGAN config: paths.raw_sem = the corrected 1p66micron set).
 # Predictions on sem_full_00000 can be scored directly against the manual
-# annotation with tools/validate_against_manual_gt.py.
+# annotation with tools/calibration/validate_against_manual_gt.py.
 REL_INPUT_SEM_DIR = os.path.join("Datasets", "raw", "sem", "1p66micron", "corrected")
 
 # --- Output root for this inference run (will create a timestamped subfolder) ---
@@ -113,29 +113,35 @@ IMG_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
 
 def abs_from_root(rel_or_abs: str) -> Path:
+    """Resolve a path against the repository root unless it is absolute."""
     p = Path(rel_or_abs)
     return p if p.is_absolute() else (ROOT_DIR / p).resolve()
 
 
 def ensure_dir(p: Path) -> None:
+    """Create `p` (and parents) if it does not exist."""
     p.mkdir(parents=True, exist_ok=True)
 
 
 def list_images(d: Path) -> List[Path]:
+    """Return the sorted image files directly inside `d` ([] if it is not a folder)."""
     if not d.is_dir():
         return []
     return sorted([p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMG_EXTS])
 
 
 def has_nnunet_layout(path: Path) -> bool:
+    """True if the folder contains nnUNet_raw, nnUNet_preprocessed and nnUNet_results."""
     return all((path / name).is_dir() for name in ("nnUNet_raw", "nnUNet_preprocessed", "nnUNet_results"))
 
 
 def has_compact_export(path: Path) -> bool:
+    """True if the folder holds a compact training export (config.json plus latest.pth or best.pth)."""
     return (path / "config.json").is_file() and any((path / name).is_file() for name in ("latest.pth", "best.pth"))
 
 
 def resolve_training_run_dir() -> Path:
+    """Return the training run folder from --run-dir, or the newest folder under UNet/adaptive with an nnU-Net layout or compact export."""
     if REL_NNUNET_RUN_DIR:
         requested = Path(REL_NNUNET_RUN_DIR)
         if requested.is_absolute():
@@ -165,6 +171,12 @@ def resolve_training_run_dir() -> Path:
 
 
 def prepare_compact_export(run_dir: Path, requested_checkpoint: str) -> Dict[str, object]:
+    """Rebuild the nnUNet_results layout for a compact export so nnUNetv2_predict can use it.
+
+    Reads plans and dataset.json from the checkpoint (latest.pth or best.pth),
+    writes them next to a copy of the checkpoint under nnUNet_results and returns
+    the dataset id, configuration, folds, trainer, plans and checkpoint name.
+    """
     import torch
 
     run_cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
@@ -233,6 +245,7 @@ def prepare_compact_export(run_dir: Path, requested_checkpoint: str) -> Dict[str
 
 
 def load_sem_as_uint8_grayscale(path: Path) -> np.ndarray:
+    """Load an image as 8-bit grayscale; 16-bit/float inputs are min-max scaled to 0-255."""
     img = Image.open(path)
     if img.mode not in ("L", "I;16", "I", "F"):
         img = img.convert("L")
@@ -250,16 +263,19 @@ def load_sem_as_uint8_grayscale(path: Path) -> np.ndarray:
 
 
 def load_label_map_uint8(path: Path) -> np.ndarray:
+    """Load an nnU-Net prediction PNG as a uint8 label map."""
     img = Image.open(path).convert("L")
     arr = np.array(img)
     return arr.astype(np.uint8) if arr.dtype != np.uint8 else arr
 
 
 def save_png_uint8(arr_u8: np.ndarray, out_path: Path) -> None:
+    """Save a uint8 array as a PNG."""
     Image.fromarray(arr_u8).save(out_path)
 
 
 def make_overlay_rgb(orig_rgb: np.ndarray, mask01: np.ndarray, color: Tuple[int, int, int], alpha: float) -> np.ndarray:
+    """Blend `color` into an RGB image where `mask01` is set, with opacity `alpha`; returns uint8."""
     out = orig_rgb.astype(np.float32).copy()
     c = np.array(color, dtype=np.float32).reshape(1, 1, 3)
     m = mask01.astype(bool)
@@ -293,6 +309,7 @@ def resolve_nnunet_cmd(cmd: str) -> Tuple[List[str], str]:
 
 
 def run_cmd(cmd: str, args: List[str], env: Dict[str, str]) -> Dict[str, object]:
+    """Run an nnU-Net command, echo its output and return a dict with the argv, return code and runtime; raises on a non-zero exit."""
     argv_prefix, resolved = resolve_nnunet_cmd(cmd)
     argv = argv_prefix + args
 
@@ -319,10 +336,12 @@ def run_cmd(cmd: str, args: List[str], env: Dict[str, str]) -> Dict[str, object]
 
 
 def safe_version(mod) -> str:
+    """Return a module's __version__ or 'unknown'."""
     return getattr(mod, "__version__", "unknown")
 
 
 def resenc_plans_identifier(preset: str) -> str:
+    """Plans identifier for ResEnc preset M, L or XL (nnUNetResEncUNet<preset>Plans)."""
     p = preset.strip().upper()
     if p not in {"M", "L", "XL"}:
         raise ValueError(f"RESENC_PRESET must be one of M/L/XL, got '{preset}'")
@@ -330,6 +349,7 @@ def resenc_plans_identifier(preset: str) -> str:
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the command line (--run-dir, --input-dir, --output-root, --device, --checkpoint, --dry-run)."""
     parser = argparse.ArgumentParser(description="Run adaptive nnU-Net line inference.")
     parser.add_argument(
         "--run-dir",
@@ -472,6 +492,7 @@ def write_readme_and_config(out_run: Path, info: Dict[str, object]) -> None:
 
 
 def write_mapping_csv(out_run: Path, mapping_rows: List[Dict[str, str]]) -> None:
+    """Write mapping.csv (case, original path, staged path, prediction path) in the output run folder."""
     out_csv = out_run / "mapping.csv"
     fieldnames = ["case", "orig_path", "staged_path", "pred_path"]
     with open(out_csv, "w", newline="", encoding="utf-8") as f:
@@ -486,6 +507,13 @@ def write_mapping_csv(out_run: Path, mapping_rows: List[Dict[str, str]]) -> None
 # =============================================================================
 
 def main() -> None:
+    """Predict line masks for a folder of SEM images with a trained nnU-Net run.
+
+    Stages the images as caseNNNNN_0000.png, runs nnUNetv2_predict and writes
+    preds_raw/, preds_vis_mask_255/, overlay/, preds_by_original_name/,
+    README.md, run_config.json and mapping.csv into a timestamped
+    nnunet_infer_* folder. Relative paths are resolved from the repository root.
+    """
     cli = parse_args()
     start_stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
 

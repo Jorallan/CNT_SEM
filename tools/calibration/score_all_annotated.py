@@ -53,6 +53,11 @@ def find_pred(pred_root: Path, stem: str) -> Optional[Path]:
 
 
 def main() -> None:
+    """Score an inference run against every annotated image.
+
+    Prints IoU, Dice, precision, recall and centreline F1 per image and the mean over the
+    images not listed in --trained-on; writes scores_<tag>.json to the prediction root.
+    """
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import validate_against_manual_gt as V

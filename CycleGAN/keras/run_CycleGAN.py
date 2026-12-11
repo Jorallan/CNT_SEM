@@ -47,6 +47,7 @@ import CycleGAN  # relies on sys.path insertion above
 # Config utilities
 # -------------------------
 def load_config(cfg_path: Path) -> dict:
+    """Read the YAML config at `cfg_path` and return it as a dict."""
     if not cfg_path.is_file():
         raise FileNotFoundError(f"config.yaml not found at: {cfg_path}")
     with cfg_path.open("r", encoding="utf-8") as f:
@@ -274,6 +275,7 @@ def _build_train_b(cfg: dict) -> None:
 
 
 def build_cyclegan_dataset(cfg: dict) -> None:
+    """Build trainA/testA (SEM tiles) and trainB/testB (mask tiles) from the raw folders named in the config."""
     _build_train_a(cfg)
     _build_train_b(cfg)
 
@@ -281,6 +283,7 @@ def build_cyclegan_dataset(cfg: dict) -> None:
 # CycleGAN training (extracted from MasterPipeline's CycleGAN block)
 # -------------------------
 def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
+    """Build the dataset, create the CycleGAN trainer from the config sections and run `start_training`."""
     # Required sections (match MasterPipeline expectations)
     for k in ("paths", "cyclegan", "tiling", "gpu", "modes"):
         if k not in cfg:
@@ -328,7 +331,7 @@ def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
 
     build_cyclegan_dataset(cfg_run)
 
-    # Paths in config are assumed relative to CNT_SEM (your constraint)
+    # Paths in the config are relative to the repo root
     REPO_ROOT = str(CNT_SEM_ROOT)
     TRAINA_DIR = os.path.join(REPO_ROOT, cfg_run["paths"]["trainA"])
     TRAINB_DIR = os.path.join(REPO_ROOT, cfg_run["paths"]["trainB"])
@@ -339,7 +342,7 @@ def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
 
     # Instantiate CycleGAN
     cycle_gan = CycleGAN.CycleGAN(
-        root_dir=str(CYCLEGAN_ROOT),  # IMPORTANT: expects CycleGAN root (models/data/images resolved from here)
+        root_dir=str(CYCLEGAN_ROOT),  # expects the CycleGAN folder (Models/data/images are resolved from here)
         image_shape=(TILE_SIZE_H, TILE_SIZE_W, 1),
         allow_memory_growth=ALLOW_MEMORY_GROWTH,
         use_gpus_no=USE_GPUS_NO,
@@ -369,7 +372,7 @@ def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
         f"theoretical={theoretical_steps}, limit={limit_steps}, steps_per_epoch={steps_per_epoch}"
     )
 
-    # Resume wiring (only if your CycleGAN class supports these attrs; this mirrors the pipeline behavior)
+    # Resume wiring (attributes are read by the CycleGAN class when present)
     if train_mode == "resume":
         if resume_run_dir or resume_ckpt:
             setattr(cycle_gan, "resume_run_dir", resume_run_dir)
@@ -383,6 +386,7 @@ def run_cyclegan_training(cfg: dict, cfg_path: Path) -> None:
 
 
 def main() -> None:
+    """Command-line entry point: parse --config and start a CycleGAN training run."""
     ap = argparse.ArgumentParser(description="Run CycleGAN TRAINING ONLY (config lives in keras/).")
     ap.add_argument(
         "--config",

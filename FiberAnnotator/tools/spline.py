@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 
 
 class Spline:
+    """A fibre annotation: raw keypoints, a width in px and an optional canvas handle."""
     def __init__(self, points=None, width=1, handle=None):
         self._width = None
         self.width = width
@@ -15,6 +16,7 @@ class Spline:
         self.points_raw = points
 
     def get_mask(self, image_size):
+        """Return a PIL 'L' mask of `image_size` (w, h) with the interpolated spline drawn at the spline width."""
         mask = Image.new("L", image_size, 0)
 
         if self.points_raw is not None:
@@ -38,6 +40,7 @@ class Spline:
         return mask
 
     def save(self, file_name_base, output_folder, spline_id):
+        """Write the raw keypoints and width to `<file_name_base>_spline<id:06d>.csv` (columns x, y, width) in `output_folder`."""
 
         if self.points_raw is not None:
             os.makedirs(output_folder, exist_ok=True)
@@ -58,14 +61,17 @@ class Spline:
 
     @property
     def points_interpolated(self):
+        """Smooth cubic-spline interpolation of the raw keypoints, as a list of [x, y]."""
         return utilities.spline_interpolation(self.points_raw)
 
     @property
     def width(self):
+        """Fibre width in px."""
         return self._width
 
     @width.setter
     def width(self, value):
+        """Set the fibre width in px; values below 1 are raised to 1."""
         if value < 1:
             self._width = 1
         else:

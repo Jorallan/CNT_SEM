@@ -125,23 +125,28 @@ view_offset_y = 0.0
 # SMALL HELPERS
 # =============================================================================
 def fail(msg: str):
+    """Print an error message to stderr and exit with status 1."""
     print(f"[ERROR] {msg}", file=sys.stderr)
     sys.exit(1)
 
 
 def clip_pt(x: int, y: int, w: int, h: int) -> Tuple[int, int]:
+    """Clamp the integer point (x, y) to the image bounds [0, w-1] x [0, h-1]."""
     return max(0, min(w - 1, x)), max(0, min(h - 1, y))
 
 
 def ctrl_pressed(flags: int) -> bool:
+    """True if the Ctrl modifier is set in the OpenCV mouse `flags`."""
     return (flags & getattr(cv2, "EVENT_FLAG_CTRLKEY", 8)) != 0
 
 
 def shift_pressed(flags: int) -> bool:
+    """True if the Shift modifier is set in the OpenCV mouse `flags`."""
     return (flags & getattr(cv2, "EVENT_FLAG_SHIFTKEY", 16)) != 0
 
 
 def wheel_delta(flags: int) -> int:
+    """Signed mouse-wheel delta decoded from the OpenCV mouse `flags`."""
     if hasattr(cv2, "getMouseWheelDelta"):
         return int(cv2.getMouseWheelDelta(flags))
     d = (int(flags) >> 16) & 0xFFFF
@@ -149,6 +154,7 @@ def wheel_delta(flags: int) -> int:
 
 
 def load_gray_u8(path: str) -> np.ndarray:
+    """Load the background image as 2-D uint8 gray; exits with an error if unreadable."""
     img = imread_any(path, cv2.IMREAD_UNCHANGED)
     if img is None:
         fail(f"Cannot read grayscale image: {path}")
@@ -159,6 +165,7 @@ def load_gray_u8(path: str) -> np.ndarray:
 
 
 def load_mask_bool(path: str, shape_hw: Tuple[int, int]) -> np.ndarray:
+    """Load the mask as a boolean array (grey value > 127); exits with an error if unreadable or if its size differs from `shape_hw`."""
     img = imread_any(path, cv2.IMREAD_UNCHANGED)
     if img is None:
         fail(f"Cannot read mask image: {path}")
@@ -171,23 +178,27 @@ def load_mask_bool(path: str, shape_hw: Tuple[int, int]) -> np.ndarray:
 
 
 def save_mask(mask: np.ndarray, out_path: str):
+    """Save a boolean mask as a 0/255 image at `out_path`."""
     if not imwrite_any(out_path, (mask.astype(np.uint8) * 255)):
         fail(f"Failed to save: {out_path}")
     print(f"[Saved] {out_path}")
 
 
 def mark_dirty():
+    """Flag the mask as having unsaved changes."""
     global dirty
     dirty = True
 
 
 def save_current():
+    """Write the current mask to OUTPUT_MASK_PATH and clear the unsaved flag."""
     global dirty
     save_mask(mask_bool, OUTPUT_MASK_PATH)
     dirty = False
 
 
 def prompt_save_if_dirty() -> bool:
+    """Ask on the console whether to save unsaved changes before quitting. Returns False if the user cancels."""
     if not dirty:
         return True
     print("\nUnsaved changes detected.")
@@ -209,6 +220,7 @@ def prompt_save_if_dirty() -> bool:
 # VIEW TRANSFORM
 # =============================================================================
 def reset_view():
+    """Reset zoom and pan to the default view."""
     global zoom, view_offset_x, view_offset_y
     zoom = float(DEFAULT_ZOOM)
     view_offset_x = 0.0
@@ -216,6 +228,7 @@ def reset_view():
 
 
 def clamp_view():
+    """Keep the pan offset inside the zoomed image area."""
     global view_offset_x, view_offset_y
     h, w = gray_u8.shape
     dw, dh = w * zoom, h * zoom
@@ -224,6 +237,7 @@ def clamp_view():
 
 
 def view_to_img(vx: int, vy: int) -> Tuple[int, int]:
+    """Convert window coordinates (vx, vy) to image pixel coordinates, clipped to the image."""
     h, w = gray_u8.shape
     x = int(np.floor((vx - view_offset_x) / zoom + 0.5))
     y = int(np.floor((vy - view_offset_y) / zoom + 0.5))
@@ -231,6 +245,7 @@ def view_to_img(vx: int, vy: int) -> Tuple[int, int]:
 
 
 def zoom_at(vx: int, vy: int, factor: float):
+    """Multiply the zoom by `factor` (clamped to MIN_ZOOM..MAX_ZOOM), keeping the image point under window position (vx, vy) fixed."""
     global zoom, view_offset_x, view_offset_y
     old = zoom
     new = float(np.clip(old * factor, MIN_ZOOM, MAX_ZOOM))
@@ -248,6 +263,7 @@ def zoom_at(vx: int, vy: int, factor: float):
 # MASK DRAW OPS
 # =============================================================================
 def draw_line_bool(mask: np.ndarray, p0, p1, value=True, width=1):
+    """Set (or clear) the pixels of a line of given `width` between p0 and p1 in a boolean mask, in place."""
     h, w = mask.shape
     x0, y0 = clip_pt(int(p0[0]), int(p0[1]), w, h)
     x1, y1 = clip_pt(int(p1[0]), int(p1[1]), w, h)
@@ -257,6 +273,7 @@ def draw_line_bool(mask: np.ndarray, p0, p1, value=True, width=1):
 
 
 def draw_brush_stroke(mask: np.ndarray, p0, p1, radius: int, value: bool):
+    """Paint (value=True) or erase (value=False) a round brush stroke of `radius` px between p0 and p1 in a boolean mask, in place."""
     h, w = mask.shape
     x0, y0 = clip_pt(int(p0[0]), int(p0[1]), w, h)
     x1, y1 = clip_pt(int(p1[0]), int(p1[1]), w, h)
@@ -343,6 +360,7 @@ def rasterize_smoothed_polyline_into_mask(points: List[Tuple[int, int]], width: 
 # DISPLAY COMPOSITION
 # =============================================================================
 def compose_display() -> np.ndarray:
+    """Render the window image: the zoomed/panned SEM with the mask overlay, brush or polyline preview and the help text. Returns a BGR array."""
     # base grayscale -> BGR
     base = cv2.cvtColor(gray_u8, cv2.COLOR_GRAY2BGR)
     out = base.copy()
@@ -407,12 +425,14 @@ def compose_display() -> np.ndarray:
 # INPUT HANDLERS
 # =============================================================================
 def reset_draw_flags():
+    """Clear the left/right drawing state and the last stroke points."""
     global is_drawing_left, is_drawing_right, last_pt_left, last_pt_right
     is_drawing_left = is_drawing_right = False
     last_pt_left = last_pt_right = None
 
 
 def on_mouse(event, x, y, flags, param):
+    """OpenCV mouse callback: brush painting and erasing, polyline points, panning and zoom."""
     global mouse_pos_view, mouse_pos_img
     global is_drawing_left, is_drawing_right, last_pt_left, last_pt_right
     global is_panning, pan_start_view, pan_start_offset
@@ -510,6 +530,10 @@ def on_mouse(event, x, y, flags, param):
 
 
 def handle_key(key: int) -> str:
+    """Handle one key press (save, quit, mode switch, brush/width changes, polyline apply or cancel, view reset).
+
+    Returns 'continue', 'quit' or 'cancel'.
+    """
     global editor_mode, poly_points, brush_radius, polyline_width
 
     if key < 0:
@@ -577,6 +601,7 @@ def handle_key(key: int) -> str:
 # MAIN
 # =============================================================================
 def parse_args():
+    """Parse --gray, --mask and the optional --output."""
     ap = argparse.ArgumentParser(description="Interactive binary mask editor (OpenCV GUI).")
     ap.add_argument("--gray", required=True, help="Grayscale (SEM) image shown under the mask.")
     ap.add_argument("--mask", required=True, help="Mask image to edit.")
@@ -586,6 +611,7 @@ def parse_args():
 
 
 def main():
+    """Load the grayscale image and mask, open the editor window and run the event loop until the user quits."""
     global gray_u8, mask_bool, GRAY_PATH, MASK_PATH, OUTPUT_MASK_PATH
 
     args = parse_args()

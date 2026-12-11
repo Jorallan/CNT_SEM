@@ -11,7 +11,7 @@ from PIL import Image, ImageTk
 from tkinter import simpledialog
 
 # -------------------------------------------------------------------------
-# Local tools folder on sys.path (so we can import helpers from ./tools)
+# Local tools folder on sys.path (for the helpers in ./tools)
 # -------------------------------------------------------------------------
 THIS_DIR = Path(__file__).resolve().parent
 TOOLS_DIR = THIS_DIR / "tools"
@@ -67,6 +67,11 @@ def chaikin_smooth(points, n_iter=2):
 
 
 class FiberAnnotator:
+    """Tk application for annotating fibres as splines on a sequence of images.
+
+    `root` is the Tk root and `image_paths` the list of images to annotate. Splines are
+    saved as CSV files when an image is finished.
+    """
     def __init__(self, root, image_paths):
         # Root / key bindings ------------------------------------------------------------------
         self.root = root
@@ -158,9 +163,11 @@ class FiberAnnotator:
 
     # Mouse ------------------------------------------------------------------------------------
     def right_mouse_button_down(self, event=None):
+        """Right button pressed: remember it."""
         self.is_right_mouse_button_down = True
 
     def right_mouse_button_up(self, event=None):
+        """Right button released: delete the last keypoint."""
         self.is_right_mouse_button_down = False
         self.delete_last_point()
 
@@ -215,6 +222,7 @@ class FiberAnnotator:
 
     # Keys -------------------------------------------------------------------------------------
     def arrow_key(self, event=None):
+        """Arrow / WASD key handler: move the active keypoint by one image pixel."""
         self.move_active_point(event.keysym)
 
     def enter_key(self, event=None):
@@ -278,6 +286,7 @@ class FiberAnnotator:
         self.place_point(event.x, event.y)
 
     def load_next_image(self):
+        """Load the next image from the queue, or show a message and quit when none are left."""
         if self.image_paths:
             self.load_image(self.image_paths.pop(0))
         else:
@@ -289,6 +298,7 @@ class FiberAnnotator:
             self.quit()
 
     def quit(self):
+        """Close the annotator window."""
         self.root.destroy()
 
     def save_splines(self):
@@ -315,6 +325,7 @@ class FiberAnnotator:
                 spline.save(image_id, self.output_folder, spline_id)
 
     def move_active_point(self, direction):
+        """Move the active keypoint one image pixel in `direction` ('up', 'down', 'left', 'right' or w/a/s/d) and redraw the spline."""
         direction = direction.lower()
 
         if self.active_point_handle is not None and self.point_handles:
@@ -394,12 +405,14 @@ class FiberAnnotator:
         self.update_active_spline()
 
     def delete_all_points(self):
+        """Remove all keypoints of the fibre being drawn from the canvas."""
         while self.point_handles:
             self.canvas.delete(self.point_handles.pop())
         self.point_coords.clear()
         self.active_point_handle = None
 
     def delete_all_splines(self):
+        """Remove all finished splines of the current image from the canvas."""
         while self.splines:
             spline = self.splines.pop()
             if spline.handle is not None:
@@ -601,6 +614,7 @@ class FiberAnnotator:
     # Properties ------------------------------------------------------------------------------  
     @property
     def last_point_handle(self):
+        """Canvas handle of the most recent keypoint, or None."""
         if self.point_handles:
             return self.point_handles[-1]
         else:
@@ -608,6 +622,7 @@ class FiberAnnotator:
 
     @property
     def active_spline(self):
+        """The spline currently being edited (the last one), or None."""
         if self.splines:
             return self.splines[-1]
         else:
@@ -615,6 +630,7 @@ class FiberAnnotator:
 
     @property
     def image_size(self):
+        """Original (width, height) of the loaded image in px, or None before an image is loaded."""
         if self.orig_w is None or self.orig_h is None:
             return None
         else:

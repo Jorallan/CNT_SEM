@@ -18,7 +18,7 @@ Why this stack:
 
 - `segmentation_models_pytorch` provides both `Unet` and `UnetPlusPlus`.
 - It supports `in_channels=1`, which fits grayscale SEM images directly.
-- It gives us pretrained encoder backbones through a standard PyTorch API.
+- It provides pretrained encoder backbones through a standard PyTorch API.
 - It keeps the architecture dependency external, similar in spirit to `nnunet`.
 
 Official references:
@@ -35,7 +35,7 @@ Good first experiments for filament-like SEM masks:
 2. `unet` with `resnet34`
 3. `unetplusplus` with a stronger `timm` encoder after the baseline is stable
 
-For this dataset I would start with `resnet34` before larger encoders. It is a safer baseline for limited data and long thin structures.
+Start with `resnet34` before larger encoders; it is a safer baseline for limited data and long thin structures (`config.json` ships with `resnet50`).
 
 ## Included scripts
 

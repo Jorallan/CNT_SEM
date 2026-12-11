@@ -59,6 +59,7 @@ MODEL_CONFIGS = {
 
 
 def parse_args():
+    """Parse the command line (--model, --image-dir required; --mask-dir, --models-dir, --images-dir, --epochs, --batch-size, --learning-rate, --filters, --preview-every, --samples-per-epoch)."""
     parser = argparse.ArgumentParser(
         description="Train the local CNT_SEM U-Net or U-Net++ line model."
     )
@@ -137,6 +138,7 @@ def parse_args():
 
 
 def build_unet(args, sem_dir: str, mask_dir: str, models_dir: str, images_dir: str) -> SegmentationUNet:
+    """Create a SegmentationUNet for training from the command-line arguments and the per-model defaults (epochs, learning rate, filters); returns it with a timestamped run prefix."""
     model_cfg = MODEL_CONFIGS[args.model]
     run_prefix = time.strftime(
         f"%Y-%m-%d_%H-%M-%S_{args.model}_lines",
@@ -177,6 +179,7 @@ def build_unet(args, sem_dir: str, mask_dir: str, models_dir: str, images_dir: s
 
 
 def main():
+    """Train the local U-Net / U-Net++ on --image-dir / --mask-dir; writes a run folder with best-val-loss and latest checkpoints, a training log and a config dump."""
     args = parse_args()
     model_cfg = MODEL_CONFIGS[args.model]
 

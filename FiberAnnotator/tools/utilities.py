@@ -3,6 +3,10 @@ from scipy import interpolate
 
 
 def spline_interpolation(coordinates):
+    """Interpolate keypoints (list of [x, y]) with an interpolating cubic spline sampled at 8 points per keypoint.
+
+    With fewer than 4 keypoints the input is returned unchanged; empty input returns None.
+    """
     n_interpolation_steps = 8
 
     if not coordinates or coordinates is None:

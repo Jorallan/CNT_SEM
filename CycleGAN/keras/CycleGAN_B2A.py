@@ -6,7 +6,7 @@ No config.yaml; paths come from the command line:
     python CycleGAN/keras/CycleGAN_B2A.py --model-path CycleGAN/Models/<run>/latest.keras [--mask-dir <masks>] [--out-dir <output>]
 
 This script will:
-    - load your CycleGAN checkpoint
+    - load a trained CycleGAN checkpoint
     - load all B-domain masks
     - generate SEM-like A-domain images
     - save them in OUT_DIR
@@ -54,6 +54,7 @@ DEFAULT_OUT_DIR = os.path.join(
 
 
 def parse_args():
+    """Parse the command line (--model-path required; --mask-dir, --out-dir)."""
     ap = argparse.ArgumentParser(description="CycleGAN B -> A inference (masks -> synthetic SEM), keras checkpoints.")
     ap.add_argument("--model-path", required=True, help="Path to the .keras checkpoint, e.g. CycleGAN/Models/<run>/latest.keras.")
     ap.add_argument("--mask-dir", default=DEFAULT_MASK_DIR, help="Folder with the B-domain masks.")
@@ -65,6 +66,7 @@ def parse_args():
 # MAIN INFERENCE FUNCTION
 # -------------------------------------------------------------------------
 def main():
+    """Translate the masks in --mask-dir to synthetic SEM (B -> A) with a `.keras` checkpoint, tiled with 50% overlap, into --out-dir."""
     args = parse_args()
     MASK_DIR, OUT_DIR, MODEL_PATH = args.mask_dir, args.out_dir, args.model_path
 
@@ -98,7 +100,7 @@ def main():
         tile_images=True,       # ALWAYS tile = avoids shape mismatch
         min_overlap=0.50,       # 50% overlap removes seams
         use_gpu=True,           # use GPU if available
-        invert_images=False     # set True only if your training used inverted images
+        invert_images=False     # set True only if training used inverted images
     )
 
     print("DONE.")

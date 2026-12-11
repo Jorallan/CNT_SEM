@@ -48,9 +48,7 @@ if not hasattr(np, "NaN"):
 # =============================================================================
 
 MODEL_MODE = "resenc"       # "standard" | "resenc"
-# Kept in step with inference_nnunet_lines.py:RESENC_PRESET. Every SLURM job in
-# logs/unet_jobs/ passes --resenc-preset XL explicitly, so XL is what has
-# actually been trained; the old "L" default here disagreed with inference.
+# Keep in step with inference_nnunet_lines.py:RESENC_PRESET (both default to XL).
 RESENC_PRESET = "XL"        # "M" | "L" | "XL"
 NNUNET_TRAINER: Optional[str] = "nnUNetTrainerDA5"
 
@@ -91,13 +89,10 @@ DATASET_NAME = "CNTSEM_1p66_cal"
 # Skeleton length and component count are identical either way, so this changes
 # WIDTH only, not connectivity.
 #
-# It was briefly set to 128 to match the CycleGAN, which binarises masks at >127
-# in run_CycleGAN.build_trainB. That argument holds for merge_full, where a 4 px
-# discrepancy on a 14 px bundle is a real mismatch -- but the CycleGAN never
-# consumes merge_lines, so for the axis target it imposed consistency between
-# two things that are never compared, and cost 0.8 px of label width. A 2.8 px
-# target is also markedly more tolerant of sub-pixel localisation error than a
-# 2.0 px one, which matters for a structure this thin.
+# The CycleGAN binarises masks at >127 (run_CycleGAN.build_trainB), but it only
+# consumes merge_full, never merge_lines, so the axis target does not need to
+# match that threshold. A 2.8 px target is also more tolerant of sub-pixel
+# localisation error than a 2.0 px one, which matters for a structure this thin.
 MASK_THRESHOLD = 1
 
 NNUNET_CONFIG = "2d"
@@ -106,6 +101,11 @@ NNUNET_MAX_EPOCHS: Optional[int] = None
 
 
 def apply_cli_overrides() -> None:
+    """Override the module-level settings (dataset folders, model mode, ResEnc preset, trainer, epochs, work dir) from the command line.
+
+    Called once at import time with parse_known_args, so unknown arguments are
+    ignored.
+    """
     global REL_SEM_TRAIN_DIR, REL_MASK_LINES_DIR, REL_IMAGES_TS_SOURCE_DIR
     global DATASET_ID, DATASET_NAME, MODEL_MODE, RESENC_PRESET, NNUNET_TRAINER
     global NNUNET_WORK_BASE_DIR, CLEAN_NNUNET_WORK_DIR_ON_SUCCESS
@@ -167,24 +167,29 @@ FLOAT_RE = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 
 
 def now_stamp_local() -> str:
+    """Current local time as YYYY-MM-DD_HH-MM-SS, used as the run folder name."""
     return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime())
 
 
 def ensure_dir(p: Path) -> None:
+    """Create `p` (and parents) if it does not exist."""
     p.mkdir(parents=True, exist_ok=True)
 
 
 def list_images(d: Path) -> List[Path]:
+    """Return the sorted image files directly inside `d` ([] if it is not a folder)."""
     if not d.is_dir():
         return []
     return sorted([p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMG_EXTS])
 
 
 def stem_map(files: List[Path]) -> Dict[str, Path]:
+    """Map file stem -> path for a list of files."""
     return {p.stem: p for p in files}
 
 
 def load_as_uint8_grayscale(path: Path) -> np.ndarray:
+    """Load an image as 8-bit grayscale; 16-bit/float inputs are min-max scaled to 0-255."""
     img = Image.open(path)
     if img.mode not in ("L", "I;16", "I", "F"):
         img = img.convert("L")
@@ -202,15 +207,18 @@ def load_as_uint8_grayscale(path: Path) -> np.ndarray:
 
 
 def save_png_uint8(arr_u8: np.ndarray, out_path: Path) -> None:
+    """Save a uint8 array as a PNG."""
     Image.fromarray(arr_u8).save(out_path)
 
 
 def convert_mask_to_label01(mask_path: Path, threshold: int) -> np.ndarray:
+    """Convert a mask image to a {0, 1} label map: pixels >= `threshold` (on the 8-bit scale) become 1."""
     m = load_as_uint8_grayscale(mask_path)
     return (m >= int(threshold)).astype(np.uint8)
 
 
 def resolve_nnunet_cmd(cmd: str) -> str:
+    """Return the full path of an nnU-Net command found on PATH; raises if it is missing."""
     p = shutil.which(cmd)
     if p:
         return p
@@ -219,15 +227,18 @@ def resolve_nnunet_cmd(cmd: str) -> str:
 
 @dataclass(frozen=True)
 class Logger:
+    """Append-only logger that prints each line and writes it to the run's run.log."""
     path: Path
 
     def write(self, s: str) -> None:
+        """Print `s` and append it to the log file."""
         print(s)
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(s + "\n")
 
 
 def run_cmd(cmd: str, args: List[str], env: Dict[str, str], log: Logger) -> None:
+    """Run an nnU-Net command with the given arguments and environment; raises if it exits non-zero."""
     argv = [resolve_nnunet_cmd(cmd)] + args
     log.write("\n[cmd] " + " ".join(argv))
     r = subprocess.run(argv, env=env)
@@ -236,12 +247,14 @@ def run_cmd(cmd: str, args: List[str], env: Dict[str, str], log: Logger) -> None
 
 
 def clean_png_dir(d: Path) -> None:
+    """Create the folder if needed and delete the PNG files in it."""
     ensure_dir(d)
     for fp in d.glob("*.png"):
         fp.unlink()
 
 
 def last_float(text: str) -> Optional[float]:
+    """Return the last number found in `text`, or None."""
     matches = re.findall(FLOAT_RE, text)
     return float(matches[-1]) if matches else None
 
@@ -251,6 +264,7 @@ def last_float(text: str) -> Optional[float]:
 # =============================================================================
 
 def resenc_planner_name(preset: str) -> str:
+    """Name of the ResEnc planner for preset M, L or XL (nnUNetPlannerResEnc<preset>)."""
     p = preset.strip().upper()
     if p not in {"M", "L", "XL"}:
         raise ValueError(f"Invalid RESENC_PRESET '{preset}'. Use one of: M, L, XL.")
@@ -258,6 +272,7 @@ def resenc_planner_name(preset: str) -> str:
 
 
 def resenc_plans_identifier(preset: str) -> str:
+    """Plans identifier for ResEnc preset M, L or XL (nnUNetResEncUNet<preset>Plans)."""
     p = preset.strip().upper()
     if p not in {"M", "L", "XL"}:
         raise ValueError(f"Invalid RESENC_PRESET '{preset}'. Use one of: M, L, XL.")
@@ -275,6 +290,7 @@ DATASET_FOLDER = f"Dataset{int(DATASET_ID):03d}_{DATASET_NAME}"
 
 @dataclass(frozen=True)
 class RunPaths:
+    """Paths of one training run: the stable run folder, the temporary nnU-Net work folders and the dataset layout inside nnUNet_raw."""
     stamp: str
     run_root: Path
     work_root: Path
@@ -291,6 +307,7 @@ class RunPaths:
 
 
 def default_nnunet_work_base() -> Path:
+    """Base folder for the temporary nnU-Net folders: SLURM_TMPDIR, TMPDIR or TMP if set, else the system temp dir."""
     for key in ("SLURM_TMPDIR", "TMPDIR", "TMP"):
         value = os.environ.get(key)
         if value:
@@ -299,12 +316,14 @@ def default_nnunet_work_base() -> Path:
 
 
 def make_nnunet_work_root(stamp: str) -> Path:
+    """Unique temporary work folder (cnt_sem_nnunet_<id>_<stamp>_<pid>) for nnUNet_raw / preprocessed / results."""
     base = NNUNET_WORK_BASE_DIR or default_nnunet_work_base()
     name = f"cnt_sem_nnunet_{int(DATASET_ID):03d}_{stamp}_{os.getpid()}"
     return (base / name).resolve()
 
 
 def make_run_paths(stamp: str) -> RunPaths:
+    """Create the run folder (UNet/adaptive/<stamp>/, with previews/) and the temporary nnU-Net folders; returns a RunPaths."""
     run_root = NNUNET_BASE / stamp
     work_root = make_nnunet_work_root(stamp)
     nnunet_raw = work_root / "nnUNet_raw"
@@ -342,6 +361,7 @@ def make_run_paths(stamp: str) -> RunPaths:
 
 
 def nnunet_env(rp: RunPaths) -> Dict[str, str]:
+    """Copy of the environment with nnUNet_raw, nnUNet_preprocessed and nnUNet_results pointing at the run's work folders."""
     env = dict(os.environ)
     env["nnUNet_raw"] = str(rp.nnunet_raw)
     env["nnUNet_preprocessed"] = str(rp.nnunet_pre)
@@ -351,6 +371,7 @@ def nnunet_env(rp: RunPaths) -> Dict[str, str]:
 
 @contextmanager
 def patched_environ(env_updates: Dict[str, str]):
+    """Context manager that sets environment variables and restores the previous values on exit."""
     old = {}
     try:
         for k, v in env_updates.items():
@@ -370,6 +391,7 @@ def patched_environ(env_updates: Dict[str, str]):
 # =============================================================================
 
 def write_dataset_json(path: Path, num_training: int) -> None:
+    """Write the nnU-Net dataset.json: one channel (SEM), labels background/lines, PNG files, `num_training` cases."""
     d = {
         "channel_names": {"0": "SEM"},
         "labels": {"background": 0, "lines": 1},
@@ -390,6 +412,12 @@ def prepare_lines_dataset(
     mask_lines_dir: Path,
     images_ts_source_dir: Path,
 ) -> int:
+    """Build the nnU-Net raw dataset from matching SEM images and line masks (matched by file stem).
+
+    Writes caseNNNNN_0000.png / caseNNNNN.png (labels 0/1 after MASK_THRESHOLD)
+    and dataset.json, and stages the imagesTs images; returns the number of
+    training pairs.
+    """
     ensure_dir(rp.images_tr)
     ensure_dir(rp.labels_tr)
     ensure_dir(rp.images_ts)
@@ -437,6 +465,7 @@ def prepare_lines_dataset(
 # =============================================================================
 
 def plan_and_preprocess(env: Dict[str, str], log: Logger, mode: str) -> str:
+    """Run nnUNetv2_plan_and_preprocess (with the ResEnc planner in 'resenc' mode); returns the planner name or 'auto'."""
     args = ["-d", str(int(DATASET_ID)), "--verify_dataset_integrity"]
 
     if mode == "resenc":
@@ -451,6 +480,7 @@ def plan_and_preprocess(env: Dict[str, str], log: Logger, mode: str) -> str:
 
 @contextmanager
 def optional_epoch_override(trainer_class_name: str, log: Logger):
+    """Context manager that, when --num-epochs is set, temporarily patches the trainer class so it trains for that many epochs."""
     if NNUNET_MAX_EPOCHS is None:
         yield
         return
@@ -482,6 +512,7 @@ def optional_epoch_override(trainer_class_name: str, log: Logger):
 
 
 def train_via_api(env: Dict[str, str], log: Logger, mode: str) -> str:
+    """Train the dataset with nnunetv2's run_training (configuration, fold, trainer and plans from the settings); returns the trainer class name."""
     import importlib
 
     trainer_class_name = NNUNET_TRAINER or "nnUNetTrainer"
@@ -522,6 +553,7 @@ def train_via_api(env: Dict[str, str], log: Logger, mode: str) -> str:
 # =============================================================================
 
 def find_fold_dir(rp: RunPaths, mode: str, trainer_class: str) -> Optional[Path]:
+    """Locate the fold_all results folder of the run inside the temporary nnUNet_results, or None."""
     plans_id = "nnUNetPlans" if mode == "standard" else resenc_plans_identifier(RESENC_PRESET)
     expected = (
         rp.nnunet_res
@@ -537,6 +569,7 @@ def find_fold_dir(rp: RunPaths, mode: str, trainer_class: str) -> Optional[Path]
 
 
 def copy_if_exists(src: Path, dst: Path) -> bool:
+    """Copy `src` to `dst` if it exists; returns whether it was copied."""
     if not src.exists():
         return False
     shutil.copy2(src, dst)
@@ -544,6 +577,7 @@ def copy_if_exists(src: Path, dst: Path) -> bool:
 
 
 def write_training_log_csv(rp: RunPaths, fold_dir: Path) -> None:
+    """Parse nnU-Net's training_log_*.txt into training_log.csv (epoch, train/val loss, pseudo Dice, epoch time) in the run folder."""
     log_files = sorted(fold_dir.glob("training_log_*.txt"))
     if not log_files:
         return
@@ -595,6 +629,7 @@ def write_config_json(
     images_ts_src: Path,
     num_pairs: int,
 ) -> None:
+    """Write config.json in the run folder with the dataset, model mode, trainer, plans, folds and input folders."""
     cfg = {
         "dataset": {
             "id": DATASET_ID,
@@ -689,6 +724,7 @@ def generate_previews(rp: RunPaths, env: Dict[str, str], mode: str, trainer_logg
 
 
 def copy_compact_artifacts(rp: RunPaths, mode: str, trainer_logged: str) -> bool:
+    """Copy best.pth, latest.pth, final.pth, progress.png and the parsed training log into the run folder; returns True if best and latest exist."""
     fold_dir = find_fold_dir(rp, mode, trainer_logged)
     if fold_dir is None:
         return False
@@ -702,6 +738,7 @@ def copy_compact_artifacts(rp: RunPaths, mode: str, trainer_logged: str) -> bool
 
 
 def start_artifact_syncer(rp: RunPaths, mode: str, trainer_logged: str) -> Optional[tuple[threading.Event, threading.Thread]]:
+    """Start a background thread that copies the compact artifacts every ARTIFACT_SYNC_INTERVAL_S seconds; returns (stop event, thread) or None if disabled."""
     if ARTIFACT_SYNC_INTERVAL_S <= 0:
         return None
 
@@ -721,6 +758,7 @@ def start_artifact_syncer(rp: RunPaths, mode: str, trainer_logged: str) -> Optio
 
 
 def stop_artifact_syncer(syncer: Optional[tuple[threading.Event, threading.Thread]]) -> None:
+    """Stop the background artifact thread started by start_artifact_syncer."""
     if syncer is None:
         return
     stop_event, thread = syncer
@@ -729,6 +767,7 @@ def stop_artifact_syncer(syncer: Optional[tuple[threading.Event, threading.Threa
 
 
 def cleanup_nnunet_work_dir(rp: RunPaths, log: Logger) -> None:
+    """Delete the temporary nnU-Net work folder (only if its name starts with cnt_sem_nnunet_)."""
     work_root = rp.work_root.resolve()
     if not work_root.name.startswith("cnt_sem_nnunet_"):
         log.write(f"[cleanup] refused to remove unexpected work dir: {work_root}")
@@ -753,6 +792,7 @@ def write_readme(
     planner_logged: str,
     trainer_logged: str,
 ) -> None:
+    """Write README.txt in the run folder with the inputs, settings and outputs of this run."""
     plans_logged = "nnUNetPlans" if mode == "standard" else resenc_plans_identifier(RESENC_PRESET)
 
     lines = [
@@ -807,6 +847,11 @@ def write_readme(
 # =============================================================================
 
 def main() -> None:
+    """Run a full nnU-Net training: prepare the dataset, plan/preprocess, train, copy compact artifacts, write previews, config and README.
+
+    Must be started from the repository root. Bulky nnU-Net folders live in a
+    temporary work directory that is removed after a complete run.
+    """
     stamp = now_stamp_local()
 
     if not (ROOT_DIR / "Datasets").exists():

@@ -9,11 +9,13 @@ opencv-python>=4.8
 Pillow>=10
 matplotlib>=3.8
 PyYAML>=6
+pandas>=2.0           # FiberAnnotator/tools/spline.py (FiberAnnotator itself also needs Tk)
 tqdm>=4.66
 torch>=2.3
 keras>=3.5            # run with KERAS_BACKEND=torch
 
-# Optional
+# Optional (installed from the per-workflow files instead)
+# nnunetv2, segmentation-models-pytorch, albumentations, torchvision: see UNet/adaptive and UNet/library requirements
 # tensorflow>=2.16    # only when KERAS_BACKEND=tensorflow
 # torchmetrics[image]>=1.2   # CycleGAN realism score (KID)
 # ruamel.yaml   # alternative YAML loader in tools/extract_cyclegan_configs.py

@@ -61,6 +61,7 @@ def _gt_base(gt_dir: Path) -> Path:
 
 
 def gt_full_mask(gt_dir: Path = DEFAULT_GT_DIR, include_blobs: bool = False) -> np.ndarray:
+    """Union of all annotated filaments as a 0/255 uint8 mask; blobs are added if `include_blobs`."""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
     base = _gt_base(gt_dir)
@@ -74,6 +75,7 @@ def gt_full_mask(gt_dir: Path = DEFAULT_GT_DIR, include_blobs: bool = False) -> 
 
 
 def gt_blobs_mask(gt_dir: Path = DEFAULT_GT_DIR) -> Optional[np.ndarray]:
+    """0/255 mask of the non-filament blobs, or None if the annotation has no blobs file."""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
     p = Path(str(_gt_base(gt_dir)) + "_blobs.tif")
@@ -109,6 +111,7 @@ def _to_bool(a: np.ndarray) -> np.ndarray:
 
 
 def pixel_metrics(pred: np.ndarray, gt: np.ndarray) -> Dict[str, float]:
+    """IoU, Dice, precision, recall and further pixel-count metrics of `pred` against `gt` (any dtype, nonzero is foreground)."""
     p, g = _to_bool(pred), _to_bool(gt)
     tp = float(np.sum(p & g))
     fp = float(np.sum(p & ~g))
@@ -183,6 +186,7 @@ def geometry_metrics(mask: np.ndarray) -> Dict[str, float]:
 
 
 def resize_to(mask: np.ndarray, shape_hw) -> np.ndarray:
+    """Nearest-neighbour resize of a mask to `shape_hw` (rows, cols); unchanged if already that size."""
     if mask.shape[:2] == tuple(shape_hw):
         return mask
     return cv2.resize(mask, (shape_hw[1], shape_hw[0]), interpolation=cv2.INTER_NEAREST)
@@ -207,6 +211,7 @@ def overlay(gt: np.ndarray, pred: np.ndarray, sem: Optional[np.ndarray] = None) 
 # --------------------------------------------------------------------------- #
 
 def main() -> None:
+    """Emit ground-truth rasters (--emit-gt) and/or score a predicted mask (--pred) against the manual annotation; writes metrics.json and an overlay when --out is given."""
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gt-dir", default=str(DEFAULT_GT_DIR))

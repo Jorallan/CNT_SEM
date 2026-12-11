@@ -30,6 +30,7 @@ OUT_CSV    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyclegan_
 # YAML loader (PyYAML or ruamel)
 # ----------------------------
 def load_yaml(path: str) -> Dict[str, Any]:
+    """Load a YAML file into a dict, trying PyYAML first and ruamel.yaml second; raises RuntimeError if neither can parse it."""
     try:
         import yaml  # type: ignore
         with open(path, "r", encoding="utf-8") as f:
@@ -58,6 +59,7 @@ def load_yaml(path: str) -> Dict[str, Any]:
 # Robust getters for nested dicts
 # ----------------------------
 def get_dict(d: Dict[str, Any], key: str) -> Dict[str, Any]:
+    """Return `d[key]` if it is a dict, otherwise an empty dict."""
     v = d.get(key, {})
     return v if isinstance(v, dict) else {}
 
@@ -71,6 +73,7 @@ def get_any(d: Dict[str, Any], *keys: str) -> Any:
 
 
 def norm_bool(v: Any) -> Optional[bool]:
+    """Coerce a config value (bool, number or yes/no/true/false/on/off string) to bool; None if not interpretable."""
     if v is None:
         return None
     if isinstance(v, bool):
@@ -87,6 +90,7 @@ def norm_bool(v: Any) -> Optional[bool]:
 
 
 def norm_int(v: Any) -> Optional[int]:
+    """Coerce a config value to int; None if missing or not numeric."""
     if v is None:
         return None
     if isinstance(v, int):
@@ -102,6 +106,7 @@ def norm_int(v: Any) -> Optional[int]:
 
 
 def norm_float(v: Any) -> Optional[float]:
+    """Coerce a config value to float; None if missing or not numeric."""
     if v is None:
         return None
     if isinstance(v, (int, float)):
@@ -116,10 +121,10 @@ def norm_float(v: Any) -> Optional[float]:
 
 def parse_tile_size(tiling: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
     """
-    Your YAML uses:
+    The config uses:
       tiling:
         tile_size: [512, 512]
-    but we also support tile_size_w/h if present.
+    tile_size_w / tile_size_h are also accepted.
     """
     ts = get_any(tiling, "tile_size", "tileSize", "tile_size_px")
     if isinstance(ts, (list, tuple)) and len(ts) >= 2:
@@ -134,12 +139,13 @@ def parse_tile_size(tiling: Dict[str, Any]) -> Tuple[Optional[int], Optional[int
 # Extraction
 # ----------------------------
 def extract_run(run_id: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    cyc = get_dict(cfg, "cyclegan")   # IMPORTANT: do not read wgan.*
+    """Summarise one run's config dict as a flat row: tile size, batch size, learning rate, generator filters, cycle/identity weights, skip connection, label smoothing and Gaussian noise (None where absent)."""
+    cyc = get_dict(cfg, "cyclegan")   # only the cyclegan section is read
     til = get_dict(cfg, "tiling")
 
     tile_w, tile_h = parse_tile_size(til)
 
-    # Key names based on your example YAML (with small fallbacks)
+    # Key names follow CycleGAN/h5/config.yaml (with small fallbacks)
     batch_size = get_any(cyc, "batch_size", "batch")
     lr         = get_any(cyc, "learning_rate", "lr", "LR")
     filters    = get_any(cyc, "filters", "gen_filters", "generator_filters")
@@ -175,10 +181,12 @@ def extract_run(run_id: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def fmt(v: Any) -> str:
+    """Format a value for printing; None becomes '?'."""
     return "?" if v is None else str(v)
 
 
 def main() -> int:
+    """Read `Models/*/config.yaml`, print one summary block per run and write the same table as a CSV (OUT_CSV). Returns the process exit code."""
     pattern = os.path.join(MODELS_DIR, "*", "config.yaml")
     cfg_paths = sorted(glob.glob(pattern))
 
@@ -201,7 +209,7 @@ def main() -> int:
         rows.append(row)
 
     # Console output (paste-friendly)
-    print("\n=== CycleGAN config extract (paste into chat) ===\n")
+    print("\n=== CycleGAN config extract ===\n")
     for r in rows:
         print(f"{r['run_id']}:")
         print(f"  tile_w: {fmt(r['tile_w'])}")

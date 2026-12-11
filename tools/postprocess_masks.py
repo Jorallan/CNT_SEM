@@ -103,7 +103,7 @@ def extract_frame_id(stem: str):
     """
     s = stem.lower()
 
-    # Priority patterns (specific to your dataset)
+    # Priority patterns (match the dataset's file naming)
     patterns = [
         r"sem[_-]?full[_-]?(\d+)(?:[_-]?mask\d*)?$",  # sem_full_00000_mask255
         r"case(\d+)(?:[_-]\d+)?$",                    # case00000_0000
@@ -123,19 +123,23 @@ def extract_frame_id(stem: str):
     return None
 
 def ensure_dir(p: Path):
+    """Create the folder `p` (and parents) if missing."""
     p.mkdir(parents=True, exist_ok=True)
 
 
 def imread_any(path: Path, flags=cv2.IMREAD_UNCHANGED):
+    """Read an image from `path` (unicode-safe); wrapper around common_io.imread_any."""
     return read_image_any(path, flags)
 
 
 def imwrite_any(path: Path, img: np.ndarray):
+    """Write `img` to `path`; raises IOError if encoding fails."""
     if not write_image_any(path, img):
         raise IOError(f"Failed to encode image: {path}")
 
 
 def to_gray_u8(img: np.ndarray) -> np.ndarray:
+    """Convert to 2-D uint8 gray; raises ValueError for None or unsupported shapes."""
     g = common_to_gray_u8(img)
     if g is None:
         if img is None:
@@ -145,6 +149,7 @@ def to_gray_u8(img: np.ndarray) -> np.ndarray:
 
 
 def threshold_mask(gray_u8: np.ndarray, thr: int = 127) -> np.ndarray:
+    """Binarise a uint8 gray image: pixels above `thr` become 255, others 0."""
     _, bw = cv2.threshold(gray_u8, thr, 255, cv2.THRESH_BINARY)
     return bw
 
@@ -202,6 +207,7 @@ def prune_skeleton_spurs(skel_u8: np.ndarray, iters: int = 5) -> np.ndarray:
 
 
 def remove_small_skeleton_components(skel_u8: np.ndarray, min_size: int = 8) -> np.ndarray:
+    """Drop 8-connected components smaller than `min_size` pixels from a 0/255 skeleton."""
     if min_size <= 1:
         return skel_u8
     lab = label(skel_u8 > 0, connectivity=2)
@@ -213,6 +219,7 @@ def remove_small_skeleton_components(skel_u8: np.ndarray, min_size: int = 8) -> 
 
 
 def extract_axis_skeleton(clean_mask_u8: np.ndarray) -> np.ndarray:
+    """Skeletonise a cleaned 0/255 mask to a 1 px axis (0/255), then prune short spurs and small components as configured."""
     sk = skeletonize(clean_mask_u8 > 0)  # boolean 1-px skeleton
     sk_u8 = (sk.astype(np.uint8) * 255)
 
@@ -226,6 +233,7 @@ def extract_axis_skeleton(clean_mask_u8: np.ndarray) -> np.ndarray:
 
 
 def skeleton_to_thin_mask(skel_u8: np.ndarray, radius: int = 1) -> np.ndarray:
+    """Dilate a 0/255 skeleton by an elliptical kernel of `radius` px (radius 0 returns a copy)."""
     if radius <= 0:
         return skel_u8.copy()
     ksz = 2 * radius + 1
@@ -235,6 +243,7 @@ def skeleton_to_thin_mask(skel_u8: np.ndarray, radius: int = 1) -> np.ndarray:
 
 
 def overlay_mask(base_img: np.ndarray, mask_u8: np.ndarray, color_bgr=(0, 0, 255), alpha=0.5) -> np.ndarray:
+    """Blend `mask_u8` onto the image as a `color_bgr` layer with opacity `alpha`; returns a BGR array."""
     if base_img.ndim == 2:
         vis = cv2.cvtColor(base_img, cv2.COLOR_GRAY2BGR)
     else:
@@ -253,6 +262,7 @@ def overlay_mask(base_img: np.ndarray, mask_u8: np.ndarray, color_bgr=(0, 0, 255
 
 def overlay_two_masks(base_img: np.ndarray, mask1_u8: np.ndarray, mask2_u8: np.ndarray,
                       color1=(0,255,255), color2=(0,0,255), alpha=0.5) -> np.ndarray:
+    """Overlay `mask1_u8` and then `mask2_u8` on the image in two colours."""
     tmp = overlay_mask(base_img, mask1_u8, color1, alpha)
     out = overlay_mask(tmp, mask2_u8, color2, alpha)
     return out
@@ -262,7 +272,7 @@ def build_sem_index(sem_dir: Path):
     """
     Build SEM lookup:
       1) exact stem map
-      2) numeric frame-id map (preferred for your case00000_0000 naming)
+      2) numeric frame-id map (preferred for names like case00000_0000)
     """
     exact = {}
     by_id = {}
@@ -318,6 +328,7 @@ def find_matching_sem(mask_path: Path, sem_index: dict):
 # =============================================================================
 
 def parse_args():
+    """Parse --mask-dir, --sem-dir and the optional --out-root."""
     ap = argparse.ArgumentParser(
         description="Post-process binary CNT masks: smooth, thin, extract axes, save overlays on the SEM images."
     )
@@ -329,6 +340,11 @@ def parse_args():
 
 
 def main():
+    """Post-process every binary mask in --mask-dir.
+
+    Writes masks_refined, masks_axis, masks_thin and the four overlay folders under the
+    output root, matching each mask to its SEM image by name or frame id.
+    """
     args = parse_args()
     mask_dir = Path(args.mask_dir)
     sem_dir = Path(args.sem_dir)
