@@ -3,6 +3,10 @@
 Everything that measures: how close the synthetic masks are to reality, and how
 good a prediction is. Nothing here generates training data.
 
+There is no installed command: run each script by path from the repository root,
+for example `python tools/calibration/cnt_geom_stats.py --help` (every script
+below answers `--help`; `python tools/calibration/<script>.py ...`).
+
 | script | what it does |
 |---|---|
 | `cnt_geom_stats.py` | Instance-level descriptors for the manual annotations AND the generator's output through one code path, so comparisons are apples-to-apples. KS/Wasserstein per metric; `--gt` takes several annotations and pools them; `--emit-npz` writes the bundle `cnt_descriptors.py` reads. |

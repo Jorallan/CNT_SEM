@@ -9,7 +9,7 @@ Tools for turning scanning electron microscope (SEM) images of carbon nanotube (
 
 [CODE_GUIDE.md](CODE_GUIDE.md) maps every module, entry point and data format.
 
-The repository is organised by workflow, not as an installable package. Every script is run from the repository root.
+The repository is organised by workflow, not as an installable package: there is no `pyproject.toml`, `setup.py` or console-script entry point, so nothing is installed and every command below is `python <path/to/script>.py ...` run from the repository root (`python <script>.py --help` lists the options of any of them; `CycleGAN/h5/run_CycleGAN.py` is the exception, it starts training immediately and takes no arguments). The one module-style command is `python -m synthsem` for the optional SyntheticSEM renderer (see below).
 
 ## Layout
 
@@ -101,7 +101,13 @@ python tools/calibration/sweep_decision_threshold.py --run-dir UNet/adaptive/<ru
 
 The calibration scripts read the manual annotation from `Datasets/processed/annotations/<name>_manual/` (`*_centerlines.json`, `*_multilabel.npz`, `*_labels.tif`); see `tools/calibration/README.md`. Optional extras: `python tools/stage_real_pairs.py --exclude <image>` adds the annotated real images to a training pair folder, `python tools/mask_edit.py --gray <sem> --mask <mask>` edits a mask by hand.
 
-**Optional: SyntheticSEM** (separate repository; copy it to `SyntheticSEM/`). Renders the generator's `instances/*_instances.json` as SEM-style images with a calibrated noise and overlap model, no training needed: `python -m synthsem --instances-dir Datasets/raw/masks/<output>/instances --out-dir <dir>` from inside `SyntheticSEM/`. Its defaults are documented in [CODE_GUIDE.md](CODE_GUIDE.md).
+**Optional: SyntheticSEM** (separate repository; copy it to `SyntheticSEM/`). Renders the generator's `instances/*_instances.json` as SEM-style images with a calibrated noise and overlap model, no training needed. `python -m synthsem` runs the package `SyntheticSEM/synthsem/` (entry `SyntheticSEM/synthsem/cli.py`); there is nothing to install, but Python must find the package, so either set `PYTHONPATH=SyntheticSEM` and run from the repository root (PowerShell: `$env:PYTHONPATH = "SyntheticSEM"`), or `cd SyntheticSEM` and prefix the paths below with `../`:
+
+```bash
+PYTHONPATH=SyntheticSEM python -m synthsem --instances-dir Datasets/raw/masks/<output>/instances --out-dir <dir>   # add -h for all options
+```
+
+Its defaults are documented in [CODE_GUIDE.md](CODE_GUIDE.md).
 
 **5. Annotate by hand** (images go in `Datasets/processed/annotator/`)
 

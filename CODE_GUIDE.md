@@ -116,7 +116,7 @@ Run output: `CycleGAN/Models/<YYYY-MM-DD_HH-MM-SS>/` holds `config.yaml`, `train
 
 ## 6. `SyntheticSEM/` (separate repository)
 
-Present in a working copy as `SyntheticSEM/`, but listed in `.gitignore` of this repository; it has its own README, `docs/DESIGN.md` and `docs/CALIBRATION.md`. It renders the generator's `instances/*_instances.json` as SEM-style 8-bit images without a neural network. Entry point `python -m synthsem` (`main` (`SyntheticSEM/synthsem/cli.py:166`)); options `--instances-dir --out-dir --config --indices --limit --seed --variants --no-vignette --set key=value --dump-config --jobs`.
+Present in a working copy as `SyntheticSEM/`, but listed in `.gitignore` of this repository; it has its own README, `docs/DESIGN.md` and `docs/CALIBRATION.md`. It renders the generator's `instances/*_instances.json` as SEM-style 8-bit images without a neural network. Entry point `python -m synthsem` (`SyntheticSEM/synthsem/__main__.py` calls `main` (`SyntheticSEM/synthsem/cli.py:166`)); run it from the repository root with `PYTHONPATH=SyntheticSEM`, or from inside `SyntheticSEM/` (no install step); options `--instances-dir --out-dir --config --indices --limit --seed --variants --no-vignette --set key=value --dump-config --jobs`.
 
 | Module | Key symbols | Stage |
 |---|---|---|
