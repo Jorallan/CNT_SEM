@@ -201,8 +201,7 @@ PRESETS={
         "STEP_PX":2.0, "MARGIN_OFFSET":6, "CURV_MAX_DEG_PER_STEP":3.0,
         "P_LOOPY":0.0,
         "CURV_MODE":"width_coupled",
-        "CURV_STD_MEDIAN_RAD":np.deg2rad(0.28),   # swept to hit GT k_rms; lower than
-                                                  # before because the OU now starts stationary
+        "CURV_STD_MEDIAN_RAD":np.deg2rad(0.28),   # swept to hit GT k_rms (OU starts stationary)
         "CURV_WIDTH_REF_PX":12.84, "CURV_WIDTH_EXP":-0.95, "CURV_STD_LOGSIG":0.55,
         "CURV_STD_MAX_RAD":np.deg2rad(1.2),       # ceiling on the thin-bundle tail
         "MAX_NET_TURN_TURNS":0.5,                 # 180 deg; GT max is 156 deg

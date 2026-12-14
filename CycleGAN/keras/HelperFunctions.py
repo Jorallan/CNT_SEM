@@ -224,7 +224,7 @@ def initialize_directories(root_dir, output_dir_cyclegan, output_dir_unet):
 
     # CycleGAN
     cycle_gan_dir = os.path.join(root_dir, 'CycleGAN')
-    # core folders we still use
+    # core folders
     os.makedirs(os.path.join(cycle_gan_dir, 'data'), exist_ok=True)
     os.makedirs(os.path.join(cycle_gan_dir, 'images'), exist_ok=True)
     os.makedirs(os.path.join(cycle_gan_dir, 'Models'), exist_ok=True)

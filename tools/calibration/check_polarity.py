@@ -22,8 +22,6 @@ Usage:
     python tools/calibration/check_polarity.py CycleGAN/images/<run>/epoch_0010.png
     python tools/calibration/check_polarity.py --latest CycleGAN/images/<run>
     python tools/calibration/check_polarity.py --all-runs          # every run, newest preview
-
-Author: Oday Allan
 """
 
 from __future__ import annotations

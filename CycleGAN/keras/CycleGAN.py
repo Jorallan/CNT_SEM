@@ -687,9 +687,6 @@ class ReflectionPadding2D(keras.layers.Layer):
         )
         return keras.ops.pad(input_tensor, padding_tensor, mode="reflect")
 
-    # def compute_output_shape(self, input_shape):
-    #     return input_shape[0], input_shape[1] + self.padding[0], input_shape[2] + self.padding[1], input_shape[3]
-
 
 @keras.saving.register_keras_serializable()
 class CycleGanModel(keras.Model):

@@ -1891,8 +1891,8 @@ class LinearLRDecay(keras.callbacks.Callback):
             opt = getattr(self.model, attr, None)
             if opt is not None:
                 opt.learning_rate = lr0 * frac
-        # train_step_torch already logs lr_gen/lr_disc straight off the
-        # optimizers, so the decay now shows up in training_log.csv by itself.
+        # train_step_torch logs lr_gen/lr_disc directly from the optimizers,
+        # so the decay appears in training_log.csv without extra handling.
 
 
 class GeneratorEarlyStopping(keras.callbacks.Callback):
@@ -2114,8 +2114,7 @@ class GANMonitor(keras.callbacks.Callback):
     #      sample counts, unlike FID. InceptionV3 features.
     # RPS: average radial Fourier power spectrum of patches, log-scaled. Catches
     #      over-sharpened / cartoon outputs whose frequency content is wrong.
-    # The previous contrast+edge score unboundedly rewarded white-on-black
-    # outputs and selected unrealistic checkpoints; this replaces it.
+    # A contrast+edge score is avoided: it is unbounded and rewards white-on-black outputs.
     def _to_uint8_rgb(self, arr_neg11):
         import torch
         a = np.asarray(arr_neg11)

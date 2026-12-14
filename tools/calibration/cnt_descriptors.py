@@ -11,8 +11,6 @@ Fixes in this version:
 - Segment lengths between contacts computed by removing contact-frontier pixels
   from the instance skeleton.
 - Frontier-length outlier filter.
-
-Author: Oday Allan
 """
 
 from __future__ import annotations

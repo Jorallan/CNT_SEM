@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH -p main
+#SBATCH -p <your-partition>
 #SBATCH --job-name=nnunet_lines
 #SBATCH --gres=gpu:1
 #SBATCH --gpu-bind=single:0
@@ -11,9 +11,10 @@
 
 set -euo pipefail
 
-module load anaconda3/2024.02
+# Site-specific: load your Python/conda module and activate an environment with the requirements installed.
+module load <your-python-module>
 eval "$(conda shell.bash hook)"
-conda activate py_gpu
+conda activate <your-env>
 
 cd "$SLURM_SUBMIT_DIR"
 

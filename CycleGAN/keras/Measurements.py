@@ -151,7 +151,6 @@ class Measure(object):
         cnt_norm[:, 0, 1] = ys
 
         cnt_rotated = cnt_norm + [cx, cy]
-        # cnt_rotated = cnt_rotated.astype(np.int32)
 
         return cnt_rotated, (cx, cy)
 
@@ -292,15 +291,8 @@ class Measure(object):
         local_maxi = np.zeros_like(img, dtype='uint8')
         local_maxi[tuple(local_max.T)] = 1
 
-        # Merge maxima that are close by
-        # local_maxi = ndimage.binary_dilation(local_maxi, iterations=2)
-        # Contract the maxima back into a single point
-        # local_maxi = ndimage.binary_erosion(local_maxi, iterations=2)
-
         markers = ndimage.label(local_maxi)[0]
         labels = watershed(-distance, markers, connectivity=np.ones((3, 3)), mask=mask, watershed_line=applyWatershed)
-        # labels = watershed(-distance, watershed_line=True)
-        # labels = np.logical_and(labels, mask)
 
         return np.asarray((labels > 0) * 255, dtype='uint8')
 
@@ -420,7 +412,6 @@ class Measure(object):
                             if np.all(pair1[int(m)] == pair2[int(n)]):
                                 # If so, make sure that the other 2 points are adjacent points of the convex hull
                                 for o in range(0, self.convexHulls[i][0].shape[0]):
-                                    # if (pair1[int(not m)] in self.convexHulls[i][0][l % self.convexHulls[i][0].shape[0]][0] and pair2[int(not n)] in self.convexHulls[i][0][(l+1) % self.convexHulls[i][0].shape[0]][0]) or (pair2[int(not n)] in self.convexHulls[i][0][l % self.convexHulls[i][0].shape[0]][0] and pair1[int(not m)] in self.convexHulls[i][0][(l+1) % self.convexHulls[i][0].shape[0]][0]):
                                     if (np.all(pair1[int(not m)] == self.convexHulls[i][0][o % self.convexHulls[i][0].shape[0]][0]) and np.all(pair2[int(not n)] == self.convexHulls[i][0][(o + 1) % self.convexHulls[i][0].shape[0]][0])) or (np.all(pair2[int(not n)] == self.convexHulls[i][0][o % self.convexHulls[i][0].shape[0]][0]) and np.all(self.convexHulls[i][0][(o + 1) % self.convexHulls[i][0].shape[0]][0])):
                                         a = caliperPoints[j][0]
                                         b = caliperPoints[k][0]
